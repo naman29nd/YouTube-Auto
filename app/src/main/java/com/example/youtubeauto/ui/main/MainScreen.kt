@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,14 +38,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation3.runtime.NavKey
 import coil.compose.AsyncImage
-import com.example.youtubeauto.data.SharedPrefManager
-import com.example.youtubeauto.data.PlaybackSyncManager
-import com.example.youtubeauto.data.AppUpdateManager
-import com.example.youtubeauto.data.UpdateCheckResult
-import com.example.youtubeauto.data.DownloadUpdateResult
-import com.example.youtubeauto.data.InstallResult
+import com.example.youtubeauto.AppInfoRoute
+import com.example.youtubeauto.AppUpdatesRoute
+import com.example.youtubeauto.DeveloperOptionsRoute
 import com.example.youtubeauto.MainActivity
-import kotlinx.coroutines.launch
+import com.example.youtubeauto.TermsRoute
+import com.example.youtubeauto.data.AppUpdateManager
+import com.example.youtubeauto.data.PlaybackSyncManager
+import com.example.youtubeauto.data.SharedPrefManager
+import com.example.youtubeauto.data.UpdateCheckResult
 import java.io.File
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -78,11 +80,9 @@ fun MainScreen(
     val focusManager = LocalFocusManager.current
     val sharedPrefManager = remember { SharedPrefManager(context) }
     val playbackState by PlaybackSyncManager.playbackState.collectAsState()
-    val coroutineScope = rememberCoroutineScope()
 
     var urlInput by remember { mutableStateOf(sharedPrefManager.streamUrl) }
-    var currentTab by remember { mutableStateOf(0) }
-    var updateUiState by remember { mutableStateOf(UpdateUiState()) }
+    var currentTab by rememberSaveable { mutableStateOf(0) }
 
     val triggerLogin = MainActivity.triggerLoginFlow.value
     var showAuthSheet by remember { mutableStateOf(false) }
@@ -250,89 +250,8 @@ fun MainScreen(
                 )
                 2 -> SetupTab()
                 3 -> SettingsTab(
-                    sharedPrefManager = sharedPrefManager,
                     context = context,
-                    updateUiState = updateUiState,
-                    onCheckUpdate = {
-                        if (!updateUiState.isChecking && !updateUiState.isDownloading) {
-                            updateUiState = updateUiState.copy(
-                                isChecking = true,
-                                errorMessage = null,
-                                downloadedApkFile = null,
-                                savedToDownloadsNote = false
-                            )
-                            coroutineScope.launch {
-                                val result = AppUpdateManager.checkForUpdate(context)
-                                updateUiState = updateUiState.copy(
-                                    isChecking = false,
-                                    checkResult = result
-                                )
-                            }
-                        }
-                    },
-                    onDownloadOrInstall = { available ->
-                        val cachedApk = updateUiState.downloadedApkFile
-                        if (cachedApk != null && cachedApk.exists()) {
-                            updateUiState = updateUiState.copy(errorMessage = null)
-                            when (val installRes = AppUpdateManager.installApk(context, cachedApk)) {
-                                InstallResult.NeedsInstallPermission -> {
-                                    Toast.makeText(
-                                        context,
-                                        "Allow 'Install unknown apps' for YT Auto, then tap Install again.",
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                }
-                                InstallResult.LaunchedInstaller -> Unit
-                                is InstallResult.Error -> {
-                                    updateUiState = updateUiState.copy(errorMessage = installRes.message)
-                                }
-                            }
-                        } else if (!updateUiState.isDownloading) {
-                            updateUiState = updateUiState.copy(
-                                isDownloading = true,
-                                downloadProgress = 0,
-                                errorMessage = null
-                            )
-                            coroutineScope.launch {
-                                when (val dl = AppUpdateManager.downloadUpdate(
-                                    context = context,
-                                    downloadUrl = available.downloadUrl,
-                                    apkFileName = available.apkFileName,
-                                    onProgress = { pct ->
-                                        updateUiState = updateUiState.copy(downloadProgress = pct)
-                                    }
-                                )) {
-                                    is DownloadUpdateResult.Success -> {
-                                        updateUiState = updateUiState.copy(
-                                            isDownloading = false,
-                                            downloadedApkFile = dl.apkFile,
-                                            savedToDownloadsNote = dl.savedToDownloads
-                                        )
-                                        when (val installRes = AppUpdateManager.installApk(context, dl.apkFile)) {
-                                            InstallResult.NeedsInstallPermission -> {
-                                                Toast.makeText(
-                                                    context,
-                                                    "Enable 'Allow from this source', then tap Install Update.",
-                                                    Toast.LENGTH_LONG
-                                                ).show()
-                                            }
-                                            InstallResult.LaunchedInstaller -> Unit
-                                            is InstallResult.Error -> {
-                                                updateUiState = updateUiState.copy(errorMessage = installRes.message)
-                                            }
-                                        }
-                                    }
-                                    is DownloadUpdateResult.Error -> {
-                                        updateUiState = updateUiState.copy(
-                                            isDownloading = false,
-                                            errorMessage = dl.message
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    onOpenTerms = { showFullTermsDialog = true }
+                    onNavigate = onItemClick
                 )
             }
         }
@@ -1004,24 +923,20 @@ fun SetupTab() {
 
 @Composable
 fun SettingsTab(
-    sharedPrefManager: SharedPrefManager,
     context: Context,
-    updateUiState: UpdateUiState,
-    onCheckUpdate: () -> Unit,
-    onDownloadOrInstall: (UpdateCheckResult.UpdateAvailable) -> Unit,
-    onOpenTerms: () -> Unit
+    onNavigate: (NavKey) -> Unit
 ) {
-    val scrollState = rememberScrollState()
+    val installedVersionName = remember { AppUpdateManager.getInstalledVersionName(context) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(scrollState)
+            .verticalScroll(rememberScrollState())
             .padding(16.dp)
     ) {
         Text(
-            text = "System Diagnostics",
-            fontSize = 20.sp,
+            text = "Settings",
+            fontSize = 22.sp,
             fontWeight = FontWeight.Bold,
             color = PrimaryText,
             modifier = Modifier.padding(bottom = 16.dp)
@@ -1034,473 +949,35 @@ fun SettingsTab(
             colors = CardDefaults.cardColors(containerColor = CardBg),
             shape = RoundedCornerShape(16.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp)
-            ) {
-                DiagnosticItem(label = "Synced URL", value = sharedPrefManager.streamUrl)
-                HorizontalDivider(color = BorderColor, modifier = Modifier.padding(vertical = 12.dp))
-                DiagnosticItem(label = "Companion Status", value = "Connected & Active")
-                HorizontalDivider(color = BorderColor, modifier = Modifier.padding(vertical = 12.dp))
-                DiagnosticItem(label = "Package Identifier", value = context.packageName)
-
-                Spacer(modifier = Modifier.height(24.dp))
-
-                OutlinedButton(
-                    onClick = {
-                        sendUrlToCar(sharedPrefManager, "https://m.youtube.com")
-                        Toast.makeText(context, "Preferences Reset Successfully!", Toast.LENGTH_SHORT).show()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = YouTubeRed),
-                    border = BorderStroke(1.dp, BorderColor)
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Reset")
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("RESET DEFAULT URL PREFERENCES", fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Version & Developer Settings Card
-        val installedVersionName = remember { AppUpdateManager.getInstalledVersionName(context) }
-        val installedVersionCode = remember { AppUpdateManager.getInstalledVersionCode(context) }
-
-        var tapCount by remember { mutableStateOf(0) }
-        var isDevMode by remember { mutableStateOf(sharedPrefManager.isDeveloperModeEnabled) }
-        var allowPlayback by remember { mutableStateOf(sharedPrefManager.allowPlaybackWhileDriving) }
-        var showWarningDialog by remember { mutableStateOf(false) }
-
-        // App Updates Card (GitHub Releases)
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(0.5.dp, BorderColor, RoundedCornerShape(16.dp)),
-            colors = CardDefaults.cardColors(containerColor = CardBg),
-            shape = RoundedCornerShape(16.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "App Updates",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = PrimaryText
-                        )
-                        Text(
-                            text = "Current version: v$installedVersionName",
-                            fontSize = 12.sp,
-                            color = SecondaryText
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Default.SystemUpdate,
-                        contentDescription = "Updates",
-                        tint = YouTubeRed
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                Button(
-                    onClick = onCheckUpdate,
-                    enabled = !updateUiState.isChecking && !updateUiState.isDownloading,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF272727),
-                        contentColor = PrimaryText
-                    )
-                ) {
-                    if (updateUiState.isChecking) {
-                        CircularProgressIndicator(
-                            color = YouTubeRed,
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("CHECKING GITHUB...", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    } else {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("CHECK APP UPDATE", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    }
-                }
-
-                when (val result = updateUiState.checkResult) {
-                    is UpdateCheckResult.UpToDate -> {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF0E2414))
-                                .padding(12.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.CheckCircle,
-                                contentDescription = "Up to date",
-                                tint = Color(0xFF4CAF50),
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = result.message,
-                                color = Color(0xFFC8E6C9),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
-
-                    is UpdateCheckResult.Error -> {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = result.message,
-                            color = YouTubeRed,
-                            fontSize = 12.sp
-                        )
-                    }
-
-                    is UpdateCheckResult.UpdateAvailable -> {
-                        Spacer(modifier = Modifier.height(16.dp))
-                        HorizontalDivider(color = BorderColor)
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        val sizeLabel = AppUpdateManager.formatBytes(result.fileSizeBytes)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                color = YouTubeRed.copy(alpha = 0.16f),
-                                shape = RoundedCornerShape(50),
-                                border = BorderStroke(0.5.dp, YouTubeRed.copy(alpha = 0.5f))
-                            ) {
-                                Text(
-                                    text = "UPDATE AVAILABLE",
-                                    color = YouTubeRed,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                            if (sizeLabel.isNotEmpty()) {
-                                Surface(
-                                    color = Color(0xFF1A1A1A),
-                                    shape = RoundedCornerShape(50),
-                                    border = BorderStroke(0.5.dp, BorderColor)
-                                ) {
-                                    Text(
-                                        text = sizeLabel,
-                                        color = SecondaryText,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        Text(
-                            text = result.releaseTitle,
-                            color = PrimaryText,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "v${result.currentVersion}  →  ${result.latestVersion}",
-                            color = Color(0xFF4CAF50),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(top = 2.dp, bottom = 14.dp)
-                        )
-
-                        val changelogItems = remember(result.changelog) {
-                            AppUpdateManager.parseChangelogEntries(result.changelog)
-                        }
-
-                        if (changelogItems.isNotEmpty()) {
-                            Text(
-                                text = "What's New",
-                                color = PrimaryText,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(bottom = 8.dp)
-                            )
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Color(0xFF101010))
-                                    .border(0.5.dp, BorderColor, RoundedCornerShape(14.dp))
-                                    .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                changelogItems.forEach { item ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.Top
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .padding(top = 6.dp)
-                                                .size(6.dp)
-                                                .clip(CircleShape)
-                                                .background(YouTubeRed)
-                                        )
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            if (item.title.isNotEmpty()) {
-                                                Text(
-                                                    text = item.title,
-                                                    color = PrimaryText,
-                                                    fontSize = 13.sp,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            }
-                                            if (item.description.isNotEmpty()) {
-                                                Text(
-                                                    text = item.description,
-                                                    color = SecondaryText,
-                                                    fontSize = 12.sp,
-                                                    lineHeight = 17.sp,
-                                                    modifier = Modifier.padding(top = if (item.title.isNotEmpty()) 2.dp else 0.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        if (updateUiState.isDownloading) {
-                            LinearProgressIndicator(
-                                progress = { (updateUiState.downloadProgress / 100f).coerceIn(0f, 1f) },
-                                color = YouTubeRed,
-                                trackColor = BorderColor,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(3.dp))
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "Downloading ${result.apkFileName}... ${updateUiState.downloadProgress}%",
-                                color = SecondaryText,
-                                fontSize = 12.sp
-                            )
-                        } else {
-                            val cachedApk = updateUiState.downloadedApkFile
-                            Button(
-                                onClick = { onDownloadOrInstall(result) },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(20.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = YouTubeRed)
-                            ) {
-                                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = if (cachedApk != null && cachedApk.exists()) "INSTALL DOWNLOADED APK" else "DOWNLOAD & UPDATE",
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                    fontSize = 12.sp
-                                )
-                            }
-                        }
-
-                        if (updateUiState.savedToDownloadsNote) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = "Also saved to Downloads/YT Auto. If Android Auto hides the app after updating directly, open King Installer and install the saved APK from there.",
-                                color = SecondaryText,
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp
-                            )
-                        }
-
-                        if (!updateUiState.errorMessage.isNullOrEmpty()) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = updateUiState.errorMessage,
-                                color = YouTubeRed,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-
-                    null -> Unit
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(0.5.dp, BorderColor, RoundedCornerShape(16.dp)),
-            colors = CardDefaults.cardColors(containerColor = CardBg),
-            shape = RoundedCornerShape(16.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = "App Information",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = PrimaryText,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                SettingsMenuRow(
+                    icon = Icons.Default.SystemUpdate,
+                    title = "App Updates",
+                    subtitle = "Version $installedVersionName • Check for updates",
+                    onClick = { onNavigate(AppUpdatesRoute) }
                 )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("App Version", color = SecondaryText, fontSize = 14.sp)
-                    Text(
-                        text = "Version $installedVersionName (Build $installedVersionCode)",
-                        color = PrimaryText,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable {
-                            if (!isDevMode) {
-                                tapCount++
-                                if (tapCount >= 10) {
-                                    sharedPrefManager.isDeveloperModeEnabled = true
-                                    isDevMode = true
-                                    Toast.makeText(context, "Developer Mode Unlocked!", Toast.LENGTH_LONG).show()
-                                } else if (tapCount >= 5) {
-                                    Toast.makeText(context, "You are now ${10 - tapCount} taps away from being a developer.", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        }
-                    )
-                }
-
-                HorizontalDivider(color = BorderColor, modifier = Modifier.padding(vertical = 12.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpenTerms() }
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Terms & Conditions", color = SecondaryText, fontSize = 14.sp)
-                    Text(
-                        text = if (sharedPrefManager.hasAcceptedTerms) "View (Accepted)" else "View Terms",
-                        color = YouTubeRed,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                if (isDevMode) {
-                    HorizontalDivider(color = BorderColor, modifier = Modifier.padding(vertical = 12.dp))
-                    Text(
-                        text = "Developer Options",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = YouTubeRed,
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Bypass Drive Restriction", color = PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            Text("Allow video playback while driving. Warning: Dangerous & Illegal!", color = SecondaryText, fontSize = 11.sp, lineHeight = 14.sp)
-                        }
-                        Switch(
-                            checked = allowPlayback,
-                            onCheckedChange = { checked ->
-                                if (checked) {
-                                    showWarningDialog = true
-                                } else {
-                                    sharedPrefManager.allowPlaybackWhileDriving = false
-                                    allowPlayback = false
-                                }
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = YouTubeRed,
-                                uncheckedThumbColor = SecondaryText,
-                                uncheckedTrackColor = BorderColor
-                            )
-                        )
-                    }
-                }
+                HorizontalDivider(color = BorderColor)
+                SettingsMenuRow(
+                    icon = Icons.Default.Info,
+                    title = "App Information",
+                    subtitle = "Version details & latest features",
+                    onClick = { onNavigate(AppInfoRoute) }
+                )
+                HorizontalDivider(color = BorderColor)
+                SettingsMenuRow(
+                    icon = Icons.Default.Gavel,
+                    title = "Terms & Conditions",
+                    subtitle = "Safety rules & legal policy",
+                    onClick = { onNavigate(TermsRoute) }
+                )
+                HorizontalDivider(color = BorderColor)
+                SettingsMenuRow(
+                    icon = Icons.Default.Build,
+                    title = "Developer Options",
+                    subtitle = "Driving bypass & advanced controls",
+                    onClick = { onNavigate(DeveloperOptionsRoute) }
+                )
             }
-        }
-
-        // Warning Dialog for Driving Video Playback
-        if (showWarningDialog) {
-            AlertDialog(
-                onDismissRequest = { showWarningDialog = false },
-                title = { Text("Enable Driving Video Playback?", fontWeight = FontWeight.Bold, color = PrimaryText) },
-                text = {
-                    Text(
-                        "WARNING:\nWatching videos while driving is extremely dangerous and illegal in many regions. It can lead to severe accidents, injury, or death. " +
-                        "This feature is intended strictly for passengers or stationary testing.\n\n" +
-                        "By proceeding, you assume all liability for any consequences, accidents, or law violations.\n\n" +
-                        "Do you wish to proceed?",
-                        color = SecondaryText,
-                        fontSize = 13.sp
-                    )
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            sharedPrefManager.allowPlaybackWhileDriving = true
-                            allowPlayback = true
-                            showWarningDialog = false
-                            Toast.makeText(context, "Bypass Enabled!", Toast.LENGTH_SHORT).show()
-                        }
-                    ) {
-                        Text("PROCEED", color = YouTubeRed, fontWeight = FontWeight.Bold)
-                    }
-                },
-                dismissButton = {
-                    TextButton(
-                        onClick = { 
-                            showWarningDialog = false 
-                        }
-                    ) {
-                        Text("CANCEL", color = PrimaryText)
-                    }
-                },
-                containerColor = AmoledBg,
-                textContentColor = PrimaryText
-            )
         }
     }
 }
@@ -1630,25 +1107,6 @@ fun InstructionStepCard(
                 )
             }
         }
-    }
-}
-
-@Composable
-fun DiagnosticItem(label: String, value: String) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = label,
-            fontSize = 12.sp,
-            color = SecondaryText,
-            fontWeight = FontWeight.Medium
-        )
-        Text(
-            text = value,
-            fontSize = 14.sp,
-            color = PrimaryText,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(top = 2.dp)
-        )
     }
 }
 
