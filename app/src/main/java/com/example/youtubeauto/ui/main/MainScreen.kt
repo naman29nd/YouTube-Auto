@@ -57,6 +57,16 @@ val PrimaryText = Color(0xFFFFFFFF)
 val SecondaryText = Color(0xFFAAAAAA)
 val BorderColor = Color(0xFF272727)
 
+data class UpdateUiState(
+    val isChecking: Boolean = false,
+    val checkResult: UpdateCheckResult? = null,
+    val isDownloading: Boolean = false,
+    val downloadProgress: Int = 0,
+    val downloadedApkFile: File? = null,
+    val savedToDownloadsNote: Boolean = false,
+    val errorMessage: String? = null
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(
@@ -68,9 +78,11 @@ fun MainScreen(
     val focusManager = LocalFocusManager.current
     val sharedPrefManager = remember { SharedPrefManager(context) }
     val playbackState by PlaybackSyncManager.playbackState.collectAsState()
+    val coroutineScope = rememberCoroutineScope()
 
     var urlInput by remember { mutableStateOf(sharedPrefManager.streamUrl) }
     var currentTab by remember { mutableStateOf(0) }
+    var updateUiState by remember { mutableStateOf(UpdateUiState()) }
 
     val triggerLogin = MainActivity.triggerLoginFlow.value
     var showAuthSheet by remember { mutableStateOf(false) }
@@ -213,7 +225,87 @@ fun MainScreen(
                 2 -> SetupTab()
                 3 -> SettingsTab(
                     sharedPrefManager = sharedPrefManager,
-                    context = context
+                    context = context,
+                    updateUiState = updateUiState,
+                    onCheckUpdate = {
+                        if (!updateUiState.isChecking && !updateUiState.isDownloading) {
+                            updateUiState = updateUiState.copy(
+                                isChecking = true,
+                                errorMessage = null,
+                                downloadedApkFile = null,
+                                savedToDownloadsNote = false
+                            )
+                            coroutineScope.launch {
+                                val result = AppUpdateManager.checkForUpdate(context)
+                                updateUiState = updateUiState.copy(
+                                    isChecking = false,
+                                    checkResult = result
+                                )
+                            }
+                        }
+                    },
+                    onDownloadOrInstall = { available ->
+                        val cachedApk = updateUiState.downloadedApkFile
+                        if (cachedApk != null && cachedApk.exists()) {
+                            updateUiState = updateUiState.copy(errorMessage = null)
+                            when (val installRes = AppUpdateManager.installApk(context, cachedApk)) {
+                                InstallResult.NeedsInstallPermission -> {
+                                    Toast.makeText(
+                                        context,
+                                        "Allow 'Install unknown apps' for YT Auto, then tap Install again.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                                InstallResult.LaunchedInstaller -> Unit
+                                is InstallResult.Error -> {
+                                    updateUiState = updateUiState.copy(errorMessage = installRes.message)
+                                }
+                            }
+                        } else if (!updateUiState.isDownloading) {
+                            updateUiState = updateUiState.copy(
+                                isDownloading = true,
+                                downloadProgress = 0,
+                                errorMessage = null
+                            )
+                            coroutineScope.launch {
+                                when (val dl = AppUpdateManager.downloadUpdate(
+                                    context = context,
+                                    downloadUrl = available.downloadUrl,
+                                    apkFileName = available.apkFileName,
+                                    onProgress = { pct ->
+                                        updateUiState = updateUiState.copy(downloadProgress = pct)
+                                    }
+                                )) {
+                                    is DownloadUpdateResult.Success -> {
+                                        updateUiState = updateUiState.copy(
+                                            isDownloading = false,
+                                            downloadedApkFile = dl.apkFile,
+                                            savedToDownloadsNote = dl.savedToDownloads
+                                        )
+                                        when (val installRes = AppUpdateManager.installApk(context, dl.apkFile)) {
+                                            InstallResult.NeedsInstallPermission -> {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Enable 'Allow from this source', then tap Install Update.",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                            InstallResult.LaunchedInstaller -> Unit
+                                            is InstallResult.Error -> {
+                                                updateUiState = updateUiState.copy(errorMessage = installRes.message)
+                                            }
+                                        }
+                                    }
+                                    is DownloadUpdateResult.Error -> {
+                                        updateUiState = updateUiState.copy(
+                                            isDownloading = false,
+                                            errorMessage = dl.message
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 )
             }
         }
@@ -478,7 +570,7 @@ fun RemoteControlTab(
                     },
                     onValueChangeFinished = {
                         isDragging = false
-                        PlaybackSyncManager.sendCommand("document.querySelector('video').currentTime = $localSliderPosition;")
+                        PlaybackSyncManager.sendCommand("var v=document.querySelector('video'); if(v){ v.currentTime = $localSliderPosition; }")
                     },
                     valueRange = 0f..duration.coerceAtLeast(1f),
                     colors = SliderDefaults.colors(
@@ -592,7 +684,7 @@ fun RemoteControlTab(
                     // Previous Video
                     Button(
                         onClick = {
-                            PlaybackSyncManager.sendCommand("window.history.back();")
+                            PlaybackSyncManager.sendCommand(PlaybackSyncManager.SKIP_PREVIOUS_JS)
                         },
                         shape = RoundedCornerShape(20.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -609,7 +701,7 @@ fun RemoteControlTab(
                     // Next Video
                     Button(
                         onClick = {
-                            PlaybackSyncManager.sendCommand("document.querySelector('.ytp-next-button')?.click();")
+                            PlaybackSyncManager.sendCommand(PlaybackSyncManager.SKIP_NEXT_JS)
                         },
                         shape = RoundedCornerShape(20.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -779,7 +871,7 @@ fun SearchTab(
                         onSearch = {
                             if (urlInput.isNotBlank()) {
                                 val formatted = formatStreamInput(urlInput)
-                                sharedPrefManager.streamUrl = formatted
+                                sendUrlToCar(sharedPrefManager, formatted)
                                 Toast.makeText(context, "Search sent to car screen!", Toast.LENGTH_SHORT).show()
                                 focusManager.clearFocus()
                             }
@@ -813,7 +905,7 @@ fun SearchTab(
                     onClick = {
                         if (urlInput.isNotBlank()) {
                             val formatted = formatStreamInput(urlInput)
-                            sharedPrefManager.streamUrl = formatted
+                            sendUrlToCar(sharedPrefManager, formatted)
                             Toast.makeText(context, "Sent to car screen successfully!", Toast.LENGTH_SHORT).show()
                             focusManager.clearFocus()
                         } else {
@@ -886,7 +978,10 @@ fun SetupTab() {
 @Composable
 fun SettingsTab(
     sharedPrefManager: SharedPrefManager,
-    context: Context
+    context: Context,
+    updateUiState: UpdateUiState,
+    onCheckUpdate: () -> Unit,
+    onDownloadOrInstall: (UpdateCheckResult.UpdateAvailable) -> Unit
 ) {
     val scrollState = rememberScrollState()
 
@@ -926,7 +1021,7 @@ fun SettingsTab(
 
                 OutlinedButton(
                     onClick = {
-                        sharedPrefManager.streamUrl = "https://m.youtube.com"
+                        sendUrlToCar(sharedPrefManager, "https://m.youtube.com")
                         Toast.makeText(context, "Preferences Reset Successfully!", Toast.LENGTH_SHORT).show()
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -944,17 +1039,8 @@ fun SettingsTab(
         Spacer(modifier = Modifier.height(16.dp))
 
         // Version & Developer Settings Card
-        val coroutineScope = rememberCoroutineScope()
         val installedVersionName = remember { AppUpdateManager.getInstalledVersionName(context) }
         val installedVersionCode = remember { AppUpdateManager.getInstalledVersionCode(context) }
-
-        var isCheckingUpdate by remember { mutableStateOf(false) }
-        var updateCheckResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
-        var isDownloadingUpdate by remember { mutableStateOf(false) }
-        var downloadProgress by remember { mutableStateOf(0) }
-        var downloadedApkFile by remember { mutableStateOf<File?>(null) }
-        var savedToDownloadsNote by remember { mutableStateOf(false) }
-        var updateErrorMessage by remember { mutableStateOf<String?>(null) }
 
         var tapCount by remember { mutableStateOf(0) }
         var isDevMode by remember { mutableStateOf(sharedPrefManager.isDeveloperModeEnabled) }
@@ -1002,20 +1088,8 @@ fun SettingsTab(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 Button(
-                    onClick = {
-                        if (!isCheckingUpdate && !isDownloadingUpdate) {
-                            isCheckingUpdate = true
-                            updateErrorMessage = null
-                            downloadedApkFile = null
-                            savedToDownloadsNote = false
-                            coroutineScope.launch {
-                                val result = AppUpdateManager.checkForUpdate(context)
-                                updateCheckResult = result
-                                isCheckingUpdate = false
-                            }
-                        }
-                    },
-                    enabled = !isCheckingUpdate && !isDownloadingUpdate,
+                    onClick = onCheckUpdate,
+                    enabled = !updateUiState.isChecking && !updateUiState.isDownloading,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(20.dp),
                     colors = ButtonDefaults.buttonColors(
@@ -1023,7 +1097,7 @@ fun SettingsTab(
                         contentColor = PrimaryText
                     )
                 ) {
-                    if (isCheckingUpdate) {
+                    if (updateUiState.isChecking) {
                         CircularProgressIndicator(
                             color = YouTubeRed,
                             modifier = Modifier.size(16.dp),
@@ -1038,7 +1112,7 @@ fun SettingsTab(
                     }
                 }
 
-                when (val result = updateCheckResult) {
+                when (val result = updateUiState.checkResult) {
                     is UpdateCheckResult.UpToDate -> {
                         Spacer(modifier = Modifier.height(12.dp))
                         Row(
@@ -1118,9 +1192,9 @@ fun SettingsTab(
 
                         Spacer(modifier = Modifier.height(14.dp))
 
-                        if (isDownloadingUpdate) {
+                        if (updateUiState.isDownloading) {
                             LinearProgressIndicator(
-                                progress = { (downloadProgress / 100f).coerceIn(0f, 1f) },
+                                progress = { (updateUiState.downloadProgress / 100f).coerceIn(0f, 1f) },
                                 color = YouTubeRed,
                                 trackColor = BorderColor,
                                 modifier = Modifier
@@ -1130,61 +1204,14 @@ fun SettingsTab(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Downloading ${result.apkFileName}... $downloadProgress%",
+                                text = "Downloading ${result.apkFileName}... ${updateUiState.downloadProgress}%",
                                 color = SecondaryText,
                                 fontSize = 12.sp
                             )
                         } else {
-                            val cachedApk = downloadedApkFile
+                            val cachedApk = updateUiState.downloadedApkFile
                             Button(
-                                onClick = {
-                                    updateErrorMessage = null
-                                    if (cachedApk != null && cachedApk.exists()) {
-                                        when (val installRes = AppUpdateManager.installApk(context, cachedApk)) {
-                                            InstallResult.NeedsInstallPermission -> {
-                                                Toast.makeText(
-                                                    context,
-                                                    "Allow 'Install unknown apps' for YT Auto, then tap Install again.",
-                                                    Toast.LENGTH_LONG
-                                                ).show()
-                                            }
-                                            InstallResult.LaunchedInstaller -> Unit
-                                            is InstallResult.Error -> updateErrorMessage = installRes.message
-                                        }
-                                    } else {
-                                        isDownloadingUpdate = true
-                                        downloadProgress = 0
-                                        coroutineScope.launch {
-                                            when (val dl = AppUpdateManager.downloadUpdate(
-                                                context = context,
-                                                downloadUrl = result.downloadUrl,
-                                                apkFileName = result.apkFileName,
-                                                onProgress = { downloadProgress = it }
-                                            )) {
-                                                is DownloadUpdateResult.Success -> {
-                                                    isDownloadingUpdate = false
-                                                    downloadedApkFile = dl.apkFile
-                                                    savedToDownloadsNote = dl.savedToDownloads
-                                                    when (val installRes = AppUpdateManager.installApk(context, dl.apkFile)) {
-                                                        InstallResult.NeedsInstallPermission -> {
-                                                            Toast.makeText(
-                                                                context,
-                                                                "Enable 'Allow from this source', then tap Install Update.",
-                                                                Toast.LENGTH_LONG
-                                                            ).show()
-                                                        }
-                                                        InstallResult.LaunchedInstaller -> Unit
-                                                        is InstallResult.Error -> updateErrorMessage = installRes.message
-                                                    }
-                                                }
-                                                is DownloadUpdateResult.Error -> {
-                                                    isDownloadingUpdate = false
-                                                    updateErrorMessage = dl.message
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
+                                onClick = { onDownloadOrInstall(result) },
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(20.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = YouTubeRed)
@@ -1200,7 +1227,7 @@ fun SettingsTab(
                             }
                         }
 
-                        if (savedToDownloadsNote) {
+                        if (updateUiState.savedToDownloadsNote) {
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
                                 text = "Also saved to Downloads/YT Auto. If Android Auto hides the app after updating directly, open King Installer and install the saved APK from there.",
@@ -1210,10 +1237,10 @@ fun SettingsTab(
                             )
                         }
 
-                        if (!updateErrorMessage.isNullOrEmpty()) {
+                        if (!updateUiState.errorMessage.isNullOrEmpty()) {
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = updateErrorMessage!!,
+                                text = updateUiState.errorMessage,
                                 color = YouTubeRed,
                                 fontSize = 12.sp
                             )
@@ -1514,6 +1541,17 @@ fun formatTime(seconds: Float): String {
         String.format("%d:%02d:%02d", hours, minutes, secs)
     } else {
         String.format("%d:%02d", minutes, secs)
+    }
+}
+
+fun sendUrlToCar(sharedPrefManager: SharedPrefManager, url: String) {
+    if (sharedPrefManager.streamUrl == url) {
+        val quoted = org.json.JSONObject.quote(url)
+        PlaybackSyncManager.sendCommand(
+            "if (document.fullscreenElement) { document.exitFullscreen(); } window.location.href = $quoted;"
+        )
+    } else {
+        sharedPrefManager.streamUrl = url
     }
 }
 

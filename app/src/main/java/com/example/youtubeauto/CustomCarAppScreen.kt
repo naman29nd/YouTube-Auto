@@ -104,8 +104,12 @@ class CustomCarAppScreen(carContext: CarContext) : Screen(carContext) {
     private val preferenceChangeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "stream_url") {
             mainHandler.post {
+                val activePresentation = presentation ?: return@post
                 val newUrl = sharedPrefManager.streamUrl
-                presentation?.webView?.loadUrl(newUrl)
+                if (activePresentation.isSimulatedFullscreen || activePresentation.customView != null) {
+                    activePresentation.exitFullscreen()
+                }
+                activePresentation.webView.loadUrl(newUrl)
             }
         } else if (key == "allow_playback_while_driving") {
             mainHandler.post {
@@ -201,7 +205,7 @@ class CustomCarAppScreen(carContext: CarContext) : Screen(carContext) {
         videoId: String,
         pageUrl: String
     ) {
-        if (pageUrl.isNotEmpty() && !pageUrl.startsWith("about:")) {
+        if (pageUrl.isNotEmpty() && !pageUrl.startsWith("about:") && !pageUrl.contains("accounts.google")) {
             lastActiveUrl = pageUrl
         }
         if (videoId.isNotEmpty()) {
@@ -212,7 +216,12 @@ class CustomCarAppScreen(carContext: CarContext) : Screen(carContext) {
             lastActiveTitle = title
             lastActiveChannel = channel
         } else {
+            lastActiveVideoId = ""
+            lastActiveTime = 0.0
+            lastActiveDuration = 0.0
             lastActiveIsPlaying = false
+            lastActiveTitle = ""
+            lastActiveChannel = ""
         }
 
         updateMediaSession(title, channel, currentTime, duration, isPlaying)
@@ -482,6 +491,9 @@ class CustomCarAppScreen(carContext: CarContext) : Screen(carContext) {
                             },
                             onPlaybackUpdate = { title, channel, curTime, dur, isPlay, vId, pageUrl ->
                                 handlePlaybackUpdate(title, channel, curTime, dur, isPlay, vId, pageUrl)
+                            },
+                            onUrlNavigated = { url ->
+                                lastActiveUrl = url
                             }
                         )
                         presentation?.show()
@@ -623,7 +635,8 @@ class CarPresentation(
     display: Display, 
     private val startUrl: String,
     private val onFullscreenChanged: (Boolean) -> Unit,
-    private val onPlaybackUpdate: ((title: String, channel: String, currentTime: Double, duration: Double, isPlaying: Boolean, videoId: String, pageUrl: String) -> Unit)? = null
+    private val onPlaybackUpdate: ((title: String, channel: String, currentTime: Double, duration: Double, isPlaying: Boolean, videoId: String, pageUrl: String) -> Unit)? = null,
+    private val onUrlNavigated: ((String) -> Unit)? = null
 ) : Presentation(context, display) {
 
     lateinit var rootLayout: FrameLayout
@@ -1145,13 +1158,16 @@ class CarPresentation(
                     super.onPageFinished(view, url)
                     injectFullscreenHelper()
                     if (url != null && !url.startsWith("about:") && !url.contains("accounts.google")) {
-                        onPlaybackUpdate?.invoke(lastReportedTitle, "", lastReportedTime, 0.0, lastReportedIsPlaying, lastReportedVideoId, url)
+                        onUrlNavigated?.invoke(url)
                     }
                 }
 
                 override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                     super.doUpdateVisitedHistory(view, url, isReload)
                     injectFullscreenHelper()
+                    if (url != null && !url.startsWith("about:") && !url.contains("accounts.google")) {
+                        onUrlNavigated?.invoke(url)
+                    }
                 }
 
                 override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
@@ -1344,29 +1360,11 @@ class CarPresentation(
     }
 
     fun skipNext() {
-        val js = """
-            (function() {
-                var nextBtn = document.querySelector('.ytp-next-button, .ytm-next-button, button[aria-label*="Next"]');
-                if (nextBtn) {
-                    nextBtn.click();
-                }
-            })();
-        """.trimIndent()
-        webView.evaluateJavascript(js, null)
+        webView.evaluateJavascript(com.example.youtubeauto.data.PlaybackSyncManager.SKIP_NEXT_JS, null)
     }
 
     fun skipPrevious() {
-        val js = """
-            (function() {
-                var v = document.querySelector('video');
-                if (v && v.currentTime > 3.0) {
-                    v.currentTime = 0;
-                } else if (window.history.length > 1) {
-                    window.history.back();
-                }
-            })();
-        """.trimIndent()
-        webView.evaluateJavascript(js, null)
+        webView.evaluateJavascript(com.example.youtubeauto.data.PlaybackSyncManager.SKIP_PREVIOUS_JS, null)
     }
 
     private var lastReportedVideoId = ""
@@ -1455,8 +1453,12 @@ class CarPresentation(
         }
     }
 
+    private var pollRunnable: Runnable? = null
+
     private fun startPlaybackStatePoll() {
-        val pollRunnable = object : Runnable {
+        pollRunnable?.let { mainHandler.removeCallbacks(it) }
+        isPollerActive = true
+        val runnable = object : Runnable {
             override fun run() {
                 if (!isPollerActive) return
                 try {
@@ -1469,7 +1471,8 @@ class CarPresentation(
                 }
             }
         }
-        mainHandler.postDelayed(pollRunnable, 1000)
+        pollRunnable = runnable
+        mainHandler.postDelayed(runnable, 1000)
     }
 
     fun injectFullscreenHelper() {
@@ -1500,6 +1503,13 @@ class CarPresentation(
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (::webView.isInitialized) {
+            startPlaybackStatePoll()
+        }
+    }
+
     override fun onStop() {
         isPollerActive = false
         mainHandler.removeCallbacksAndMessages(null)
@@ -1515,23 +1525,23 @@ class CarPresentation(
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
         when (keyCode) {
             android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                webView.evaluateJavascript("document.querySelector('video')?.paused ? document.querySelector('video')?.play() : document.querySelector('video')?.pause();", null)
+                togglePlayPause()
                 return true
             }
             android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> {
-                webView.evaluateJavascript("document.querySelector('video')?.play();", null)
+                play()
                 return true
             }
             android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> {
-                webView.evaluateJavascript("document.querySelector('video')?.pause();", null)
+                pause()
                 return true
             }
             android.view.KeyEvent.KEYCODE_MEDIA_NEXT -> {
-                webView.evaluateJavascript("document.querySelector('.ytp-next-button')?.click();", null)
+                skipNext()
                 return true
             }
             android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
-                webView.evaluateJavascript("window.history.back();", null)
+                skipPrevious()
                 return true
             }
         }

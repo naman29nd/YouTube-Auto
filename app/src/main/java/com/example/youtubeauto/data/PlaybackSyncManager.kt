@@ -23,6 +23,37 @@ object PlaybackSyncManager {
     // Callback to trigger JavaScript evaluation inside WebView
     var onCommandTriggered: ((String) -> Unit)? = null
 
+    val SKIP_NEXT_JS: String = """
+        (function() {
+            var nextBtn = document.querySelector('.ytp-next-button, .ytm-next-button, button[aria-label*="Next" i], [data-tooltip-target-id="next-button"]');
+            if (nextBtn) {
+                nextBtn.click();
+                return;
+            }
+            var currentMatch = window.location.href.match(/[?&]v=([^&#]+)/);
+            var currentId = currentMatch ? currentMatch[1] : "";
+            var links = document.querySelectorAll('ytm-video-with-context-renderer a[href*="/watch?v="], ytm-compact-video-renderer a[href*="/watch?v="], a.compact-media-item-image[href*="/watch?v="]');
+            for (var i = 0; i < links.length; i++) {
+                var href = links[i].getAttribute('href') || "";
+                if (!currentId || href.indexOf(currentId) === -1) {
+                    links[i].click();
+                    return;
+                }
+            }
+        })();
+    """.trimIndent()
+
+    val SKIP_PREVIOUS_JS: String = """
+        (function() {
+            var v = document.querySelector('video');
+            if (v && v.currentTime > 3.0) {
+                v.currentTime = 0;
+            } else if (window.history.length > 1) {
+                window.history.back();
+            }
+        })();
+    """.trimIndent()
+
     fun updateState(
         title: String,
         channel: String,
