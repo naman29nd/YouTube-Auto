@@ -299,13 +299,13 @@ fun RemoteControlTab(
             carFullscreen = carFullscreen,
             onToggleCarFullscreen = { PlaybackSyncManager.requestCarFullscreen(!carFullscreen) },
             onPlayPause = {
-                PlaybackSyncManager.sendCommand("var v=document.querySelector('video'); if(v){ v.paused ? v.play() : v.pause(); }")
+                PlaybackSyncManager.sendCommand("${ACTIVE_VIDEO_JS}if(v){ v.paused ? v.play() : v.pause(); }")
             },
             onRewind10 = {
-                PlaybackSyncManager.sendCommand("var v=document.querySelector('video'); if(v){ v.currentTime = Math.max(0, v.currentTime - 10); }")
+                PlaybackSyncManager.sendCommand("${ACTIVE_VIDEO_JS}if(v){ v.currentTime = Math.max(0, v.currentTime - 10); }")
             },
             onForward10 = {
-                PlaybackSyncManager.sendCommand("var v=document.querySelector('video'); if(v){ v.currentTime = Math.min(v.duration || 0, v.currentTime + 10); }")
+                PlaybackSyncManager.sendCommand("${ACTIVE_VIDEO_JS}if(v){ v.currentTime = Math.min(v.duration || 0, v.currentTime + 10); }")
             },
             onPrevious = {
                 PlaybackSyncManager.sendCommand(PlaybackSyncManager.SKIP_PREVIOUS_JS)
@@ -314,7 +314,7 @@ fun RemoteControlTab(
                 PlaybackSyncManager.sendCommand(PlaybackSyncManager.SKIP_NEXT_JS)
             },
             onSeekTo = { targetSeconds ->
-                PlaybackSyncManager.sendCommand("var v=document.querySelector('video'); if(v){ v.currentTime = $targetSeconds; }")
+                PlaybackSyncManager.sendCommand("${ACTIVE_VIDEO_JS}if(v){ v.currentTime = $targetSeconds; }")
             },
             onNavigateBack = {
                 PlaybackSyncManager.sendCommand("window.history.back();")
@@ -853,6 +853,9 @@ fun InstructionStepCard(
         }
     }
 }
+
+private const val ACTIVE_VIDEO_JS =
+    "var vs=document.querySelectorAll('video'),v=null;for(var i=0;i<vs.length;i++){var c=vs[i];if(c.src&&(c.currentTime>0||!c.paused||c.className.indexOf('html5-main-video')!==-1)){v=c;break;}}if(!v&&vs.length){v=vs[0];}"
 
 fun formatTime(seconds: Float): String {
     val totalSeconds = seconds.toInt().coerceAtLeast(0)

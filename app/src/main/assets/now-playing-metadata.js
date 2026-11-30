@@ -35,8 +35,84 @@ function readNowPlayingMetadata(videoId, player, duration) {
         return response && response.videoDetails && response.videoDetails.videoId === videoId ? response : {};
     }
 
+    function decodeJsSingleQuoted(src, quoteIdx) {
+        var out = [];
+        var i = quoteIdx + 1;
+        while (i < src.length) {
+            var ch = src[i++];
+            if (ch === "'") return out.join('');
+            if (ch !== '\\') {
+                out.push(ch);
+                continue;
+            }
+            var esc = src[i++];
+            if (esc === 'x') {
+                out.push(String.fromCharCode(parseInt(src.slice(i, i + 2), 16)));
+                i += 2;
+            } else if (esc === 'u') {
+                if (src[i] === '{') {
+                    var end = src.indexOf('}', i + 1);
+                    if (end === -1) return null;
+                    out.push(String.fromCodePoint(parseInt(src.slice(i + 1, end), 16)));
+                    i = end + 1;
+                } else {
+                    out.push(String.fromCharCode(parseInt(src.slice(i, i + 4), 16)));
+                    i += 4;
+                }
+            } else if (esc === 'n') out.push('\n');
+            else if (esc === 'r') out.push('\r');
+            else if (esc === 't') out.push('\t');
+            else if (esc === 'b') out.push('\b');
+            else if (esc === 'f') out.push('\f');
+            else if (esc === '0') out.push('\0');
+            else out.push(esc);
+        }
+        return null;
+    }
+
+    function extractBalancedJson(src, startIdx) {
+        var depth = 0;
+        var inString = false;
+        var escaped = false;
+        for (var i = startIdx; i < src.length; i++) {
+            var ch = src[i];
+            if (inString) {
+                if (escaped) escaped = false;
+                else if (ch === '\\') escaped = true;
+                else if (ch === '"') inString = false;
+            } else if (ch === '"') {
+                inString = true;
+            } else if (ch === '{') {
+                depth++;
+            } else if (ch === '}') {
+                depth--;
+                if (depth === 0) return src.slice(startIdx, i + 1);
+            }
+        }
+        return null;
+    }
+
+    function extractAssignedJson(html, varName) {
+        var pattern = new RegExp('(?:var\\s+|window\\[[\"\'])' + varName + '(?:[\"\']\\])?\\s*=\\s*', 'g');
+        var match;
+        while ((match = pattern.exec(html)) !== null) {
+            var pos = match.index + match[0].length;
+            while (pos < html.length && /\s/.test(html[pos])) pos++;
+            try {
+                if (html[pos] === "'") {
+                    var decoded = decodeJsSingleQuoted(html, pos);
+                    if (decoded) return JSON.parse(decoded);
+                } else if (html[pos] === '{') {
+                    var block = extractBalancedJson(html, pos);
+                    if (block) return JSON.parse(block);
+                }
+            } catch (error) { /* Ignore partial or non-JSON initializers. */ }
+        }
+        return null;
+    }
+
     function findOwnerImage(data, channelId) {
-        if (!data || !channelId) return '';
+        if (!data) return '';
         var pending = [data];
         for (var index = 0; index < pending.length && index < 4500; index++) {
             var item = pending[index];
@@ -47,14 +123,22 @@ function readNowPlayingMetadata(videoId, player, duration) {
                 var ownerChannel = endpoint.browseEndpoint && endpoint.browseEndpoint.browseId;
                 var thumbnail = owner.thumbnail || owner.channelThumbnail;
                 var thumbnails = thumbnail && thumbnail.thumbnails;
-                if (ownerChannel === channelId && thumbnails && thumbnails.length) {
+                if ((!channelId || ownerChannel === channelId) && thumbnails && thumbnails.length) {
                     var avatar = imageUrl(thumbnails[thumbnails.length - 1].url);
                     if (avatar) return avatar;
                 }
             }
+            var meta = item.channelMetadataRenderer || item.c4TabbedHeaderRenderer;
+            if (meta && (!channelId || !meta.externalId || meta.externalId === channelId)) {
+                var metaThumbs = meta.avatar && meta.avatar.thumbnails;
+                if (metaThumbs && metaThumbs.length) {
+                    var metaAvatar = imageUrl(metaThumbs[metaThumbs.length - 1].url);
+                    if (metaAvatar) return metaAvatar;
+                }
+            }
             Object.keys(item).forEach(function(key) {
                 var child = item[key];
-                if (child && typeof child === 'object') pending.push(child);
+                if (child && typeof child === 'object' && pending.length < 4500) pending.push(child);
             });
         }
         return '';
@@ -91,13 +175,15 @@ function readNowPlayingMetadata(videoId, player, duration) {
             })
             .then(function(html) {
                 if (!html) return;
-                // Parse only the head. Channel pages can contain thousands of unrelated images.
-                var headEnd = html.indexOf('</head>');
-                if (headEnd !== -1) html = html.slice(0, headEnd);
-                var page = new DOMParser().parseFromString(html, 'text/html');
-                var tags = page.querySelectorAll('meta[property="og:image"], meta[name="twitter:image"], link[rel="image_src"]');
+                var channelData = extractAssignedJson(html, 'ytInitialData');
+                result.url = findOwnerImage(channelData, channelId);
+                if (result.url) return;
+                var tags = html.match(/<(?:meta|link)\b[^>]*>/gi) || [];
                 for (var i = 0; i < tags.length; i++) {
-                    result.url = imageUrl(tags[i].getAttribute('content') || tags[i].getAttribute('href'));
+                    var tag = tags[i];
+                    if (!/(?:property|name|rel)\s*=\s*["'](?:og:image|twitter:image|image_src)["']/i.test(tag)) continue;
+                    var attr = tag.match(/(?:content|href)\s*=\s*["']([^"']+)["']/i);
+                    result.url = imageUrl(attr ? attr[1] : '');
                     if (result.url) break;
                 }
             })
@@ -155,7 +241,7 @@ function readNowPlayingMetadata(videoId, player, duration) {
     var pageId = matchingPageId();
     var domMatches = !pageId || pageId === videoId;
     var owner = domMatches && document.querySelector(
-        'ytm-slim-owner-renderer, ytm-video-owner-renderer, ytd-video-owner-renderer, .slim-owner-icon-and-title'
+        'ytm-slim-video-metadata-section-renderer, ytm-slim-owner-renderer, ytm-video-owner-renderer, ytd-video-owner-renderer, .slim-owner-icon-and-title'
     );
     var channel = clean(details.author) || clean(microformat.ownerChannelName);
     var ownerName = owner && text(owner.querySelector('#channel-name, .slim-owner-channel-name, .slim-owner-title, .ytm-slim-owner-renderer-title, .ytm-channel-name, .name, ytm-channel-name'));
@@ -164,8 +250,10 @@ function readNowPlayingMetadata(videoId, player, duration) {
     var channelMatch = ownerLink && ownerLink.href.match(/\/channel\/(UC[A-Za-z0-9_-]{22})(?:[/?#]|$)/);
     var channelId = details.channelId || microformat.externalChannelId || (channelMatch ? channelMatch[1] : '');
     var wrongOwner = channelId && channelMatch && channelMatch[1] !== channelId;
-    var avatar = owner && !wrongOwner && (!ownerName || ownerName === channel) &&
-        owner.querySelector('#avatar img, a.slim-owner-profile-link img, ytm-channel-thumbnail-renderer img, yt-img-shadow img, img');
+    var avatar = owner && !wrongOwner &&
+        (owner.querySelector('a.slim-video-owner-icon img, .slim-profile-icon img') ||
+            ((!ownerName || ownerName === channel) &&
+                owner.querySelector('#avatar img, a.slim-owner-profile-link img, ytm-channel-thumbnail-renderer img, yt-img-shadow img, img')));
     var avatarUrl = avatar && (imageUrl(avatar.currentSrc) || imageUrl(avatar.getAttribute('src')) ||
         imageUrl(avatar.getAttribute('data-src')) || imageUrl(avatar.getAttribute('data-thumb')));
     if (!avatarUrl && channelId) {
@@ -211,12 +299,12 @@ function readNowPlayingMetadata(videoId, player, duration) {
 
     return {
         channel: channel, avatarUrl: avatarUrl || '', subtitle: subtitle || pageSubtitle, summary: summary,
-        chapters: readVideoChapters(videoId, response, window.ytInitialData, pageId, duration)
+        chapters: readVideoChapters(videoId, response, window.ytInitialData, pageId, duration, extractAssignedJson)
     };
 }
 
 // Read YouTube chapter markers or the timestamp list in the active video description.
-function readVideoChapters(videoId, response, data, pageId, duration) {
+function readVideoChapters(videoId, response, data, pageId, duration, extractAssignedJson) {
     function timestamp(text) {
         if (!/^\d{1,3}(?::\d{2}){1,2}$/.test(text)) return NaN;
         return text.split(':').reduce(function(seconds, part) {
@@ -230,14 +318,59 @@ function readVideoChapters(videoId, response, data, pageId, duration) {
             (value.runs || []).map(function(run) { return run.text || ''; }).join('');
     }
 
-    function normalize(entries) {
+    function normalize(entries, maxDuration) {
+        var limit = arguments.length >= 2 ? maxDuration : effectiveDuration;
         var seen = new Set();
         return entries.filter(function(entry) {
             if (!entry || !entry.title || !Number.isFinite(entry.startSeconds) ||
-                entry.startSeconds < 0 || entry.startSeconds >= duration || seen.has(entry.startSeconds)) return false;
+                entry.startSeconds < 0 || entry.startSeconds >= limit || seen.has(entry.startSeconds)) return false;
             seen.add(entry.startSeconds);
             return true;
         }).sort(function(a, b) { return a.startSeconds - b.startSeconds; });
+    }
+
+    function directMarkers(watch) {
+        var list = [];
+        var playerBar = watch && watch.playerOverlays && watch.playerOverlays.playerOverlayRenderer &&
+            watch.playerOverlays.playerOverlayRenderer.decoratedPlayerBarRenderer &&
+            watch.playerOverlays.playerOverlayRenderer.decoratedPlayerBarRenderer.decoratedPlayerBarRenderer &&
+            watch.playerOverlays.playerOverlayRenderer.decoratedPlayerBarRenderer.decoratedPlayerBarRenderer.playerBar;
+        var markersMap = playerBar && playerBar.multiMarkersPlayerBarRenderer && playerBar.multiMarkersPlayerBarRenderer.markersMap;
+        if (Array.isArray(markersMap)) {
+            markersMap.forEach(function(entry) {
+                var chapters = entry && entry.value && entry.value.chapters;
+                if (!Array.isArray(chapters)) return;
+                chapters.forEach(function(item) {
+                    var chapter = item && item.chapterRenderer;
+                    if (chapter) {
+                        list.push({title: label(chapter.title).trim(), startSeconds: Number(chapter.timeRangeStartMillis) / 1000});
+                    }
+                });
+            });
+        }
+        if (list.length) return normalize(list);
+        var panels = watch && watch.engagementPanels;
+        if (Array.isArray(panels)) {
+            panels.forEach(function(panel) {
+                var renderer = panel && panel.engagementPanelSectionListRenderer;
+                var items = renderer && renderer.content && renderer.content.macroMarkersListRenderer &&
+                    renderer.content.macroMarkersListRenderer.contents;
+                if (!Array.isArray(items)) return;
+                items.forEach(function(item) {
+                    var marker = item && item.macroMarkersListItemRenderer;
+                    if (!marker) return;
+                    var endpoint = (marker.onTap || marker.navigationEndpoint || {}).watchEndpoint || {};
+                    if (!endpoint.videoId || endpoint.videoId === videoId) {
+                        var seconds = endpoint.startTimeSeconds;
+                        list.push({
+                            title: label(marker.title).trim(),
+                            startSeconds: seconds == null ? timestamp(label(marker.timeDescription)) : Number(seconds)
+                        });
+                    }
+                });
+            });
+        }
+        return normalize(list);
     }
 
     function findMarkers(root) {
@@ -267,9 +400,17 @@ function readVideoChapters(videoId, response, data, pageId, duration) {
         return normalize(list);
     }
 
-    if (!Number.isFinite(duration) || duration <= 0) return [];
+    var effectiveDuration = Number(duration) || 0;
+    var responseDetails = response && response.videoDetails;
+    if (responseDetails && responseDetails.videoId === videoId) {
+        var metaSeconds = Number(responseDetails.lengthSeconds);
+        if (Number.isFinite(metaSeconds) && metaSeconds > effectiveDuration) {
+            effectiveDuration = metaSeconds;
+        }
+    }
+    if (!Number.isFinite(effectiveDuration) || effectiveDuration <= 0) return [];
     var cached = window.__ytAutoVideoChapters;
-    if (cached && cached.videoId === videoId && cached.duration === duration && cached.data === data) {
+    if (cached && cached.videoId === videoId && cached.duration === effectiveDuration && cached.data === data) {
         return cached.chapters;
     }
 
@@ -277,17 +418,19 @@ function readVideoChapters(videoId, response, data, pageId, duration) {
         if (!watch) return [];
         var endpoint = watch.currentVideoEndpoint && watch.currentVideoEndpoint.watchEndpoint;
         if ((endpoint && endpoint.videoId || knownPageId) !== videoId) return [];
+        var direct = directMarkers(watch);
+        if (direct.length) return direct;
         var overlays = findMarkers(watch.playerOverlays);
         return overlays.length ? overlays : findMarkers(watch.engagementPanels);
     }
 
-    function descriptionMarkers(description) {
+    function descriptionMarkers(description, maxDuration) {
         var result = normalize((description || '').split(/\r?\n/).map(function(line) {
             var match = line.match(/^\s*(?:[-*•]\s*)?[[(]?(\d{1,3}(?::\d{2}){1,2})[)\]]?(?:\s*[-–—|:]\s*|\s+)(\S.*)$/);
             if (match) return {title: match[2].trim(), startSeconds: timestamp(match[1])};
             match = line.match(/^\s*(.+?)\s+(?:[-–—|]\s*)?[[(]?(\d{1,3}(?::\d{2}){1,2})[)\]]?\s*$/);
             return match && {title: match[1].trim(), startSeconds: timestamp(match[2])};
-        }));
+        }), arguments.length >= 2 ? maxDuration : effectiveDuration);
         return result.length >= 2 ? result : [];
     }
 
@@ -306,23 +449,15 @@ function readVideoChapters(videoId, response, data, pageId, duration) {
                 if (!result.ok) throw new Error('Watch page unavailable');
                 return result.text();
             }).then(function(html) {
-                var page = new DOMParser().parseFromString(html, 'text/html');
-                var watch, playerData;
-                page.querySelectorAll('script').forEach(function(script) {
-                    var assignment = script.textContent.trim().match(
-                        /^(?:var\s+|window\[["'])?(ytInitialData|ytInitialPlayerResponse)(?:["']\])?\s*=\s*([\s\S]+?);?\s*$/
-                    );
-                    if (!assignment) return;
-                    try {
-                        var value = JSON.parse(assignment[2]);
-                        if (assignment[1] === 'ytInitialData') watch = value;
-                        else playerData = value;
-                    } catch (error) { /* Ignore non-JSON scripts. */ }
-                });
+                var watch = extractAssignedJson(html, 'ytInitialData');
+                var playerData = extractAssignedJson(html, 'ytInitialPlayerResponse');
                 var details = playerData && playerData.videoDetails;
+                var targetDuration = Math.max(effectiveDuration, Number(details && details.lengthSeconds) || 0);
+                if (targetDuration > effectiveDuration) effectiveDuration = targetDuration;
                 lookup.chapters = pageMarkers(watch, details && details.videoId);
-                if (!lookup.chapters.length && details && details.videoId === videoId)
-                    lookup.chapters = descriptionMarkers(details.shortDescription);
+                if (!lookup.chapters.length && details && details.videoId === videoId) {
+                    lookup.chapters = descriptionMarkers(details.shortDescription, effectiveDuration);
+                }
                 lookup.retryAfter = Date.now() + 300000;
             }).catch(function() { lookup.retryAfter = Date.now() + 60000; });
         return lookup.chapters;
@@ -350,7 +485,7 @@ function readVideoChapters(videoId, response, data, pageId, duration) {
     }
     if (!chapters.length) chapters = chaptersFromWatchPage();
     if (chapters.length) {
-        window.__ytAutoVideoChapters = {videoId: videoId, duration: duration, data: data, chapters: chapters};
+        window.__ytAutoVideoChapters = {videoId: videoId, duration: effectiveDuration, data: data, chapters: chapters};
     }
     return chapters;
 }

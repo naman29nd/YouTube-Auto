@@ -786,7 +786,7 @@ class CarPresentation(
                 if (!style && document.head) {
                     style = document.createElement('style');
                     style.id = 'simulated-fullscreen-style';
-                    style.innerHTML = `
+                    style.textContent = `
                         ytm-autonav-bar, 
                         ytm-playlist-panel-renderer, 
                         ytm-mealbar-promo-renderer, 
@@ -807,8 +807,10 @@ class CarPresentation(
                         video.yt-auto-car-video {
                             position: fixed !important;
                             inset: 0 !important;
-                            width: 100vw !important;
-                            height: 100vh !important;
+                            width: 100% !important;
+                            height: 100% !important;
+                            min-width: 100% !important;
+                            min-height: 100% !important;
                             max-width: none !important;
                             max-height: none !important;
                             display: block !important;
@@ -1609,7 +1611,8 @@ class CarPresentation(
     }
 
     private fun enterFullscreenFromRemote() {
-        if (isCarMovingState || isSimulatedFullscreen || customView != null) return
+        val bypassAllowed = SharedPrefManager(context).allowPlaybackWhileDriving
+        if ((isCarMovingState && !bypassAllowed) || isSimulatedFullscreen || customView != null) return
         injectFullscreenHelper()
         webView.evaluateJavascript(
             "window.ytAutoCarVideo && window.ytAutoCarVideo.enter();",
