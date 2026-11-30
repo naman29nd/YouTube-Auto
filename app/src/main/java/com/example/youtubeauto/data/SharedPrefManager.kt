@@ -19,4 +19,20 @@ class SharedPrefManager(context: Context) {
     var currentActiveUrl: String
         get() = prefs.getString(KEY_CURRENT_ACTIVE_URL, DEFAULT_URL) ?: DEFAULT_URL
         set(value) = prefs.edit().putString(KEY_CURRENT_ACTIVE_URL, value).apply()
+
+    var isUserLoggedIn: Boolean
+        get() = prefs.getBoolean("is_user_logged_in", false)
+        set(value) = prefs.edit().putBoolean("is_user_logged_in", value).apply()
+
+    var skipLoginSplash: Boolean
+        get() = prefs.getBoolean("skip_login_splash", false)
+        set(value) = prefs.edit().putBoolean("skip_login_splash", value).apply()
+
+    var isDeveloperModeEnabled: Boolean
+        get() = prefs.getBoolean("is_developer_mode_enabled", false)
+        set(value) = prefs.edit().putBoolean("is_developer_mode_enabled", value).apply()
+
+    var allowPlaybackWhileDriving: Boolean
+        get() = prefs.getBoolean("allow_playback_while_driving", false)
+        set(value) = prefs.edit().putBoolean("allow_playback_while_driving", value).apply()
 }

@@ -15,4 +15,9 @@
 local.properties
 .kotlin/
 *.apk
+*.jks
+*.keystore
+*.log
+logcat_dump.txt
+keystore.properties
 .idea/

@@ -15,14 +15,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -31,26 +32,30 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation3.runtime.NavKey
+import coil.compose.AsyncImage
 import com.example.youtubeauto.data.SharedPrefManager
+import com.example.youtubeauto.data.PlaybackSyncManager
+import com.example.youtubeauto.data.AppUpdateManager
+import com.example.youtubeauto.data.UpdateCheckResult
+import com.example.youtubeauto.data.DownloadUpdateResult
+import com.example.youtubeauto.data.InstallResult
+import com.example.youtubeauto.MainActivity
+import kotlinx.coroutines.launch
+import java.io.File
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
 
-// Material 3 Pixel Theme Palettes
-enum class PixelTheme(
-    val label: String,
-    val primary: Color,
-    val onPrimary: Color,
-    val container: Color,
-    val onContainer: Color
-) {
-    DYNAMIC("Dynamic Material You", Color(0xFFA8C7FA), Color(0xFF04305B), Color(0xFF1E1F20), Color(0xFFE2E2E9)),
-    SKY_BLUE("Pixel Blue", Color(0xFF8AB4F8), Color(0xFF042F66), Color(0xFF20252D), Color(0xFFE8F0FE)),
-    BASIL_GREEN("Basil Green", Color(0xFF81C995), Color(0xFF07381A), Color(0xFF1B2620), Color(0xFFE6F4EA)),
-    ORCHID_PURPLE("Orchid Purple", Color(0xFFD7AEFB), Color(0xFF320E5C), Color(0xFF251F2A), Color(0xFFF3E8FD)),
-    TERRA_COTTA("Terra Cotta", Color(0xFFF28B82), Color(0xFF62100A), Color(0xFF291E1E), Color(0xFFFCE8E6)),
-    CARBON_SLATE("Carbon Slate", Color(0xFFBDC1C6), Color(0xFF202124), Color(0xFF2B2D30), Color(0xFFF1F3F4))
-}
+// YouTube Styling - Absolute AMOLED Black Theme
+val AmoledBg = Color(0xFF000000)
+val CardBg = Color(0xFF000000) // Pure AMOLED Black
+val YouTubeRed = Color(0xFFFF0000)
+val PrimaryText = Color(0xFFFFFFFF)
+val SecondaryText = Color(0xFFAAAAAA)
+val BorderColor = Color(0xFF272727)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,135 +67,151 @@ fun MainScreen(
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val sharedPrefManager = remember { SharedPrefManager(context) }
-    
-    // Manage local Pixel Theme preferences
-    val prefs = remember { context.getSharedPreferences("youtube_auto_prefs", Context.MODE_PRIVATE) }
-    var selectedThemeName by remember { 
-        mutableStateOf(prefs.getString("pixel_theme", PixelTheme.DYNAMIC.name) ?: PixelTheme.DYNAMIC.name) 
-    }
-    val selectedTheme = remember(selectedThemeName) { 
-        try { PixelTheme.valueOf(selectedThemeName) } catch(e: Exception) { PixelTheme.DYNAMIC }
-    }
-
-    // Material 3 / Pixel System Colors resolution
-    val systemColorScheme = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        dynamicDarkColorScheme(context)
-    } else {
-        darkColorScheme()
-    }
-    
-    val primaryColor = if (selectedTheme == PixelTheme.DYNAMIC) systemColorScheme.primary else selectedTheme.primary
-    val onPrimaryColor = if (selectedTheme == PixelTheme.DYNAMIC) systemColorScheme.onPrimary else selectedTheme.onPrimary
-    val containerColor = if (selectedTheme == PixelTheme.DYNAMIC) systemColorScheme.surfaceVariant else selectedTheme.container
-    val onContainerColor = if (selectedTheme == PixelTheme.DYNAMIC) systemColorScheme.onSurfaceVariant else selectedTheme.onContainer
-    val backgroundColor = Color(0xFF121314) // Clean Android 15 background slate
+    val playbackState by PlaybackSyncManager.playbackState.collectAsState()
 
     var urlInput by remember { mutableStateOf(sharedPrefManager.streamUrl) }
     var currentTab by remember { mutableStateOf(0) }
-    val scrollState = rememberScrollState()
+
+    val triggerLogin = MainActivity.triggerLoginFlow.value
+    var showAuthSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(triggerLogin) {
+        if (triggerLogin) {
+            showAuthSheet = true
+            MainActivity.triggerLoginFlow.value = false // Reset trigger
+        }
+    }
 
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
                 title = {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        // YouTube Play Icon representation
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp, 20.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(YouTubeRed),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = "Logo",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "YT Auto",
-                            fontSize = 20.sp,
+                            text = "YouTube Auto",
+                            fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = PrimaryText,
+                            letterSpacing = (-0.5).sp
                         )
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "Pixel Companion",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = primaryColor
+                            text = "Remote",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Light,
+                            color = SecondaryText
                         )
                     }
                 },
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                    containerColor = backgroundColor
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = AmoledBg
                 )
             )
         },
         bottomBar = {
             NavigationBar(
-                containerColor = Color(0xFF1E1F20),
-                tonalElevation = 0.dp
+                containerColor = CardBg,
+                tonalElevation = 0.dp,
+                modifier = Modifier.border(BorderStroke(0.5.dp, BorderColor))
             ) {
                 NavigationBarItem(
                     selected = currentTab == 0,
                     onClick = { currentTab = 0 },
-                    icon = { Icon(Icons.Default.PlayArrow, contentDescription = "Control") },
-                    label = { Text("Control", fontSize = 12.sp, fontWeight = FontWeight.Medium) },
+                    icon = { Icon(Icons.Default.SettingsRemote, contentDescription = "Remote") },
+                    label = { Text("Remote", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
                     colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = onPrimaryColor,
-                        selectedTextColor = primaryColor,
-                        indicatorColor = primaryColor,
-                        unselectedIconColor = Color(0xFFC5C6D0),
-                        unselectedTextColor = Color(0xFFC5C6D0)
+                        selectedIconColor = Color.White,
+                        selectedTextColor = YouTubeRed,
+                        indicatorColor = YouTubeRed,
+                        unselectedIconColor = SecondaryText,
+                        unselectedTextColor = SecondaryText
                     )
                 )
                 NavigationBarItem(
                     selected = currentTab == 1,
                     onClick = { currentTab = 1 },
-                    icon = { Icon(Icons.Default.Info, contentDescription = "Setup Guide") },
-                    label = { Text("Setup Guide", fontSize = 12.sp, fontWeight = FontWeight.Medium) },
+                    icon = { Icon(Icons.Default.Search, contentDescription = "Search") },
+                    label = { Text("Search", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
                     colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = onPrimaryColor,
-                        selectedTextColor = primaryColor,
-                        indicatorColor = primaryColor,
-                        unselectedIconColor = Color(0xFFC5C6D0),
-                        unselectedTextColor = Color(0xFFC5C6D0)
+                        selectedIconColor = Color.White,
+                        selectedTextColor = YouTubeRed,
+                        indicatorColor = YouTubeRed,
+                        unselectedIconColor = SecondaryText,
+                        unselectedTextColor = SecondaryText
                     )
                 )
                 NavigationBarItem(
                     selected = currentTab == 2,
                     onClick = { currentTab = 2 },
-                    icon = { Icon(Icons.Default.Settings, contentDescription = "Settings") },
-                    label = { Text("Settings", fontSize = 12.sp, fontWeight = FontWeight.Medium) },
+                    icon = { Icon(Icons.AutoMirrored.Filled.ListAlt, contentDescription = "Setup") },
+                    label = { Text("Setup", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
                     colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = onPrimaryColor,
-                        selectedTextColor = primaryColor,
-                        indicatorColor = primaryColor,
-                        unselectedIconColor = Color(0xFFC5C6D0),
-                        unselectedTextColor = Color(0xFFC5C6D0)
+                        selectedIconColor = Color.White,
+                        selectedTextColor = YouTubeRed,
+                        indicatorColor = YouTubeRed,
+                        unselectedIconColor = SecondaryText,
+                        unselectedTextColor = SecondaryText
+                    )
+                )
+                NavigationBarItem(
+                    selected = currentTab == 3,
+                    onClick = { currentTab = 3 },
+                    icon = { Icon(Icons.Default.Settings, contentDescription = "Settings") },
+                    label = { Text("Settings", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = Color.White,
+                        selectedTextColor = YouTubeRed,
+                        indicatorColor = YouTubeRed,
+                        unselectedIconColor = SecondaryText,
+                        unselectedTextColor = SecondaryText
                     )
                 )
             }
         },
-        containerColor = backgroundColor
+        containerColor = AmoledBg
     ) { innerPadding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .background(backgroundColor)
+                .background(AmoledBg)
         ) {
             when (currentTab) {
-                0 -> ControlTab(
+                0 -> RemoteControlTab(
+                    playbackState = playbackState,
+                    context = context,
+                    sharedPrefManager = sharedPrefManager,
+                    showAuthSheet = showAuthSheet,
+                    onAuthSheetChange = { showAuthSheet = it }
+                )
+                1 -> SearchTab(
                     urlInput = urlInput,
                     onUrlChange = { urlInput = it },
-                    primaryColor = primaryColor,
-                    containerColor = containerColor,
-                    onContainerColor = onContainerColor,
                     sharedPrefManager = sharedPrefManager,
                     context = context,
                     focusManager = focusManager
                 )
-                1 -> SetupGuideTab(
-                    primaryColor = primaryColor,
-                    containerColor = containerColor
-                )
-                2 -> SettingsTab(
-                    selectedTheme = selectedTheme,
-                    onThemeChange = { theme ->
-                        selectedThemeName = theme.name
-                        prefs.edit().putString("pixel_theme", theme.name).apply()
-                    },
-                    primaryColor = primaryColor,
-                    containerColor = containerColor,
-                    onContainerColor = onContainerColor,
+                2 -> SetupTab()
+                3 -> SettingsTab(
                     sharedPrefManager = sharedPrefManager,
                     context = context
                 )
@@ -200,12 +221,508 @@ fun MainScreen(
 }
 
 @Composable
-fun ControlTab(
+fun RemoteControlTab(
+    playbackState: com.example.youtubeauto.data.PlaybackState,
+    context: Context,
+    sharedPrefManager: SharedPrefManager,
+    showAuthSheet: Boolean,
+    onAuthSheetChange: (Boolean) -> Unit
+) {
+    val scrollState = rememberScrollState()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(scrollState)
+            .padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Account Sync Card (Only show if not logged in)
+        if (!sharedPrefManager.isUserLoggedIn) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(0.5.dp, BorderColor, RoundedCornerShape(16.dp)),
+                colors = CardDefaults.cardColors(containerColor = CardBg),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Sign in to YouTube",
+                            color = PrimaryText,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Sync your history, subscriptions, and playlists to the car display.",
+                            color = SecondaryText,
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Button(
+                        onClick = {
+                            onAuthSheetChange(true)
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = YouTubeRed)
+                    ) {
+                        Text("SIGN IN", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+
+        // Dialog for Google Authentication
+        if (showAuthSheet) {
+            Dialog(
+                onDismissRequest = { onAuthSheetChange(false) }
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.9f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .border(0.5.dp, BorderColor, RoundedCornerShape(16.dp)),
+                    color = AmoledBg
+                ) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        // Header
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Google Sign In", color = PrimaryText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            IconButton(onClick = { onAuthSheetChange(false) }) {
+                                Icon(Icons.Default.Close, contentDescription = "Close", tint = PrimaryText)
+                            }
+                        }
+
+                        // WebAuthentication WebView
+                        AndroidView(
+                            factory = { ctx ->
+                                android.webkit.WebView(ctx).apply {
+                                    settings.apply {
+                                        javaScriptEnabled = true
+                                        domStorageEnabled = true
+                                        userAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                                    }
+                                    webViewClient = object : android.webkit.WebViewClient() {
+                                        override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                                            super.onPageFinished(view, url)
+                                            if (url != null && url.contains("m.youtube.com")) {
+                                                val cookieManager = android.webkit.CookieManager.getInstance()
+                                                val cookies = cookieManager.getCookie(url)
+                                                if (!cookies.isNullOrEmpty()) {
+                                                    PlaybackSyncManager.sendCommand("COOKIES:$cookies")
+                                                    sharedPrefManager.isUserLoggedIn = true
+                                                    onAuthSheetChange(false)
+                                                    Toast.makeText(ctx, "Sign in synced to car successfully!", Toast.LENGTH_LONG).show()
+                                                }
+                                            }
+                                        }
+                                    }
+                                    loadUrl("https://accounts.google.com/ServiceLogin?service=youtube&continue=https://m.youtube.com/")
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+            }
+        }
+        // Thumbnail & Metadata Card
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(0.5.dp, BorderColor, RoundedCornerShape(16.dp)),
+            colors = CardDefaults.cardColors(containerColor = CardBg),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                // Cover Image / Thumbnail Preview
+                if (playbackState.videoId.isNotEmpty()) {
+                    AsyncImage(
+                        model = "https://img.youtube.com/vi/${playbackState.videoId}/0.jpg",
+                        contentDescription = "Video Thumbnail",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.Black)
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.Black),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                imageVector = Icons.Default.Tv,
+                                contentDescription = "No Stream",
+                                tint = SecondaryText,
+                                modifier = Modifier.size(48.dp)
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "No Video Active",
+                                color = SecondaryText,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Title & Channel
+                Text(
+                    text = playbackState.title.ifEmpty { "Waiting for Connection..." },
+                    color = PrimaryText,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Text(
+                    text = playbackState.channel.ifEmpty { "Ensure YT Auto is open on your car screen" },
+                    color = SecondaryText,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // Buffering State Indicator
+                if (playbackState.isBuffering) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        CircularProgressIndicator(
+                            color = YouTubeRed,
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Buffering video...",
+                            color = YouTubeRed,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Playback Timeline Sync Card
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(0.5.dp, BorderColor, RoundedCornerShape(16.dp)),
+            colors = CardDefaults.cardColors(containerColor = CardBg),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+            ) {
+                var localSliderPosition by remember { mutableStateOf(0f) }
+                var isDragging by remember { mutableStateOf(false) }
+
+                // Synchronize state value unless the user is actively dragging
+                val sliderValue = if (isDragging) localSliderPosition else playbackState.currentTime.toFloat()
+                val duration = playbackState.duration.toFloat()
+
+                // Seek Slider bar
+                Slider(
+                    value = sliderValue.coerceIn(0f, duration.coerceAtLeast(1f)),
+                    onValueChange = {
+                        isDragging = true
+                        localSliderPosition = it
+                    },
+                    onValueChangeFinished = {
+                        isDragging = false
+                        PlaybackSyncManager.sendCommand("document.querySelector('video').currentTime = $localSliderPosition;")
+                    },
+                    valueRange = 0f..duration.coerceAtLeast(1f),
+                    colors = SliderDefaults.colors(
+                        thumbColor = YouTubeRed,
+                        activeTrackColor = YouTubeRed,
+                        inactiveTrackColor = BorderColor
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // Timeline Timestamps
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = formatTime(sliderValue),
+                        color = SecondaryText,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = formatTime(duration),
+                        color = SecondaryText,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Remote Controls Grid Card
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(0.5.dp, BorderColor, RoundedCornerShape(16.dp)),
+            colors = CardDefaults.cardColors(containerColor = CardBg),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                // Secondary Controls: Back, Rewind 10s, Forward 10s, Refresh
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Back Navigation
+                    ControlRoundButton(
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        onClick = {
+                            PlaybackSyncManager.sendCommand("window.history.back();")
+                            Toast.makeText(context, "Navigating Back", Toast.LENGTH_SHORT).show()
+                        }
+                    )
+
+                    // 10s Rewind
+                    ControlRoundButton(
+                        icon = Icons.Default.Replay10,
+                        contentDescription = "Rewind 10s",
+                        onClick = {
+                            PlaybackSyncManager.sendCommand("var v=document.querySelector('video'); if(v){ v.currentTime = Math.max(0, v.currentTime - 10); }")
+                        }
+                    )
+
+                    // Primary Play/Pause Toggle
+                    ControlRoundButton(
+                        icon = if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = "Play/Pause",
+                        onClick = {
+                            PlaybackSyncManager.sendCommand("var v=document.querySelector('video'); if(v){ v.paused ? v.play() : v.pause(); }")
+                        },
+                        isHighlight = true
+                    )
+
+                    // 10s Forward
+                    ControlRoundButton(
+                        icon = Icons.Default.Forward10,
+                        contentDescription = "Forward 10s",
+                        onClick = {
+                            PlaybackSyncManager.sendCommand("var v=document.querySelector('video'); if(v){ v.currentTime = Math.min(v.duration || 0, v.currentTime + 10); }")
+                        }
+                    )
+
+                    // Refresh page
+                    ControlRoundButton(
+                        icon = Icons.Default.Refresh,
+                        contentDescription = "Refresh",
+                        onClick = {
+                            PlaybackSyncManager.sendCommand("window.location.reload();")
+                            Toast.makeText(context, "Refreshing Display", Toast.LENGTH_SHORT).show()
+                        }
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Playlists controls: Previous, Next
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Previous Video
+                    Button(
+                        onClick = {
+                            PlaybackSyncManager.sendCommand("window.history.back();")
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF272727),
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                    ) {
+                        Icon(Icons.Default.SkipPrevious, contentDescription = "Previous")
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("PREVIOUS", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+
+                    // Next Video
+                    Button(
+                        onClick = {
+                            PlaybackSyncManager.sendCommand("document.querySelector('.ytp-next-button')?.click();")
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF272727),
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                    ) {
+                        Text("NEXT", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(Icons.Default.SkipNext, contentDescription = "Next")
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Video Quality Settings Card
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(0.5.dp, BorderColor, RoundedCornerShape(16.dp)),
+            colors = CardDefaults.cardColors(containerColor = CardBg),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+            ) {
+                Text(
+                    text = "Video Quality (Resolution)",
+                    color = PrimaryText,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 12.dp)
+                )
+
+                val qualityMap = mapOf(
+                    "auto" to "Auto",
+                    "hd2160" to "2160p (4K)",
+                    "hd1440" to "1440p (2K)",
+                    "hd1080" to "1080p (HD)",
+                    "hd720" to "720p (HD)",
+                    "large" to "480p",
+                    "medium" to "360p",
+                    "small" to "240p",
+                    "tiny" to "144p"
+                )
+
+                // If available levels are reported, filter to those, else show standard options
+                val availableLevels = if (playbackState.qualityLevels.isNotEmpty()) {
+                    playbackState.qualityLevels
+                } else {
+                    listOf("auto", "hd1080", "hd720", "large", "medium", "small", "tiny")
+                }
+
+                val scrollStateQuality = rememberScrollState()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(scrollStateQuality),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    availableLevels.forEach { value ->
+                        val label = qualityMap[value] ?: value
+                        val isSelected = playbackState.currentQuality == value || 
+                                         (value == "auto" && (playbackState.currentQuality.isEmpty() || playbackState.currentQuality == "auto"))
+                        
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                val jsCommand = """
+                                    (function() {
+                                        var q = '$value';
+                                        var player = document.querySelector('.html5-video-player');
+                                        if (player) {
+                                            if (typeof player.setPlaybackQualityRange === 'function') {
+                                                player.setPlaybackQualityRange(q);
+                                            }
+                                            if (typeof player.setPlaybackQuality === 'function') {
+                                                player.setPlaybackQuality(q);
+                                            }
+                                        }
+                                        // Dismiss any accidental overlays
+                                        var scrim = document.querySelector('.ytm-menu-scrim, .dialog-scrim');
+                                        if (scrim) scrim.click();
+                                    })();
+                                """.trimIndent()
+                                PlaybackSyncManager.sendCommand(jsCommand)
+                                Toast.makeText(context, "Requesting quality: $label", Toast.LENGTH_SHORT).show()
+                            },
+                            label = { Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = YouTubeRed,
+                                selectedLabelColor = Color.White,
+                                containerColor = Color(0xFF272727),
+                                labelColor = SecondaryText
+                            ),
+                            border = null
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SearchTab(
     urlInput: String,
     onUrlChange: (String) -> Unit,
-    primaryColor: Color,
-    containerColor: Color,
-    onContainerColor: Color,
     sharedPrefManager: SharedPrefManager,
     context: Context,
     focusManager: androidx.compose.ui.focus.FocusManager
@@ -216,32 +733,26 @@ fun ControlTab(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
-            .padding(20.dp),
+            .padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Status indicator
-        StatusCard(primaryColor = primaryColor)
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        // Main input panel card
         Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(0.5.dp, Color(0xFF2F3033), RoundedCornerShape(28.dp)),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1F20)),
-            shape = RoundedCornerShape(28.dp)
+                .border(0.5.dp, BorderColor, RoundedCornerShape(16.dp)),
+            colors = CardDefaults.cardColors(containerColor = CardBg),
+            shape = RoundedCornerShape(16.dp)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(24.dp)
+                    .padding(20.dp)
             ) {
                 Text(
-                    text = "Search YouTube & Send to Car",
+                    text = "Search YouTube",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White,
+                    color = PrimaryText,
                     modifier = Modifier.padding(bottom = 16.dp)
                 )
 
@@ -249,16 +760,16 @@ fun ControlTab(
                     value = urlInput,
                     onValueChange = onUrlChange,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    textStyle = LocalTextStyle.current.copy(color = Color.White),
+                    shape = RoundedCornerShape(12.dp),
+                    textStyle = LocalTextStyle.current.copy(color = PrimaryText),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = primaryColor,
-                        unfocusedBorderColor = Color(0xFF3F4043),
-                        focusedLabelColor = primaryColor,
-                        unfocusedLabelColor = Color(0xFF94A3B8),
-                        cursorColor = primaryColor
+                        focusedBorderColor = YouTubeRed,
+                        unfocusedBorderColor = BorderColor,
+                        focusedLabelColor = YouTubeRed,
+                        unfocusedLabelColor = SecondaryText,
+                        cursorColor = YouTubeRed
                     ),
-                    placeholder = { Text("Search YouTube or enter custom URL...", color = Color(0xFF888A90)) },
+                    placeholder = { Text("Search videos or paste YouTube link...", color = SecondaryText) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Text,
@@ -269,7 +780,7 @@ fun ControlTab(
                             if (urlInput.isNotBlank()) {
                                 val formatted = formatStreamInput(urlInput)
                                 sharedPrefManager.streamUrl = formatted
-                                Toast.makeText(context, "Search query sent to car!", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Search sent to car screen!", Toast.LENGTH_SHORT).show()
                                 focusManager.clearFocus()
                             }
                         }
@@ -278,12 +789,12 @@ fun ControlTab(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // Presets Title
+                // Shortcuts Title
                 Text(
-                    text = "Quick Shortcuts:",
+                    text = "Shortcuts:",
                     fontSize = 12.sp,
-                    color = Color(0xFFBDC1C6),
-                    fontWeight = FontWeight.Medium,
+                    color = SecondaryText,
+                    fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(bottom = 8.dp)
                 )
 
@@ -291,9 +802,9 @@ fun ControlTab(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    PresetButton(label = "YouTube Mobile", url = "https://m.youtube.com", onUrlChange = onUrlChange, primaryColor = primaryColor)
-                    PresetButton(label = "Netflix", url = "https://www.netflix.com", onUrlChange = onUrlChange, primaryColor = primaryColor)
-                    PresetButton(label = "Twitch", url = "https://m.twitch.tv", onUrlChange = onUrlChange, primaryColor = primaryColor)
+                    PresetButton(label = "YouTube Home", url = "https://m.youtube.com", onUrlChange = onUrlChange)
+                    PresetButton(label = "Trending", url = "https://m.youtube.com/feed/trending", onUrlChange = onUrlChange)
+                    PresetButton(label = "Subscriptions", url = "https://m.youtube.com/feed/subscriptions", onUrlChange = onUrlChange)
                 }
 
                 Spacer(modifier = Modifier.height(24.dp))
@@ -311,158 +822,69 @@ fun ControlTab(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp),
-                    shape = RoundedCornerShape(26.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = primaryColor,
-                        contentColor = Color(0xFF0F172A)
-                    )
+                        .height(48.dp),
+                    shape = RoundedCornerShape(24.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = YouTubeRed)
                 ) {
-                    Icon(
-                        Icons.Default.Search,
-                        contentDescription = "Search",
-                        modifier = Modifier.size(20.dp)
-                    )
+                    Icon(Icons.Default.Search, contentDescription = "Search")
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "SEARCH & PLAY ON CAR",
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.5.sp
-                    )
+                    Text("PLAY ON CAR DISPLAY", fontWeight = FontWeight.Bold, color = Color.White)
                 }
             }
         }
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        // Remote Controller Card
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(0.5.dp, Color(0xFF2F3033), RoundedCornerShape(28.dp)),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1F20)),
-            shape = RoundedCornerShape(28.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = "In-Car Playback Remote",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    modifier = Modifier.align(Alignment.Start).padding(bottom = 16.dp)
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RemoteButton(
-                        icon = Icons.Default.ArrowBack,
-                        contentDescription = "Back",
-                        onClick = {
-                            sharedPrefManager.streamUrl = "javascript:window.history.back();"
-                            Toast.makeText(context, "Remote: Go Back", Toast.LENGTH_SHORT).show()
-                        },
-                        primaryColor = primaryColor
-                    )
-
-                    RemoteButton(
-                        icon = Icons.Default.PlayArrow,
-                        contentDescription = "Play/Pause",
-                        onClick = {
-                            sharedPrefManager.streamUrl = "javascript:(function(){ var v=document.querySelector('video'); if(v){ v.paused ? v.play() : v.pause(); } })()"
-                            Toast.makeText(context, "Remote: Play/Pause Toggle", Toast.LENGTH_SHORT).show()
-                        },
-                        primaryColor = primaryColor,
-                        isLarge = true
-                    )
-
-                    RemoteButton(
-                        icon = Icons.Default.Refresh,
-                        contentDescription = "Refresh",
-                        onClick = {
-                            sharedPrefManager.streamUrl = "javascript:window.location.reload();"
-                            Toast.makeText(context, "Remote: Refresh Page", Toast.LENGTH_SHORT).show()
-                        },
-                        primaryColor = primaryColor
-                    )
-                }
-            }
-        }
-        
-        Spacer(modifier = Modifier.height(30.dp))
     }
 }
 
 @Composable
-fun SetupGuideTab(
-    primaryColor: Color,
-    containerColor: Color
-) {
+fun SetupTab() {
     val scrollState = rememberScrollState()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
-            .padding(20.dp)
+            .padding(16.dp)
     ) {
         Text(
-            text = "Setup Instructions",
-            fontSize = 22.sp,
+            text = "Car Connection Guide",
+            fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
-            color = Color.White,
+            color = PrimaryText,
             modifier = Modifier.padding(bottom = 4.dp)
         )
         Text(
-            text = "Follow these simple steps to project the app onto your car dashboard.",
+            text = "Follow these guidelines to display the app in your car.",
             fontSize = 13.sp,
-            color = Color(0xFFBDC1C6),
-            modifier = Modifier.padding(bottom = 20.dp)
+            color = SecondaryText,
+            modifier = Modifier.padding(bottom = 16.dp)
         )
 
         InstructionStepCard(
             number = 1,
-            title = "Unlock AA Developer Settings",
-            description = "Open Settings app on your phone, search for 'Android Auto', scroll to the bottom, and tap the 'Version' field 10 times consecutively until you get the developer popup.",
-            primaryColor = primaryColor
+            title = "Unlock Android Auto Developer settings",
+            description = "Search for 'Android Auto' in your phone's main settings. Scroll to the bottom and tap 'Version' 10 times consecutively until Developer Options are unlocked."
         )
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         InstructionStepCard(
             number = 2,
             title = "Enable Unknown Sources",
-            description = "Tap the three-dot menu in Android Auto's settings panel. Choose 'Developer settings', scroll down, and check the box for 'Unknown sources'.",
-            primaryColor = primaryColor
+            description = "Tap the three dots in the top-right corner of Android Auto settings. Go to 'Developer settings', scroll down, and check the box for 'Unknown sources'."
         )
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         InstructionStepCard(
             number = 3,
-            title = "Launch and Interact",
-            description = "Plug your phone into your vehicle's Android Auto port. Select the 'YT Auto' app from your car display's launcher. Tap 'Pan' on your dashboard to control touch!",
-            primaryColor = primaryColor
+            title = "Connect & Sideload",
+            description = "To use the app in your car, make sure to install it via KingInstaller to bypass safety blocks. Plug your phone into the car's USB port and select YT Auto."
         )
-
-        Spacer(modifier = Modifier.height(30.dp))
     }
 }
 
 @Composable
 fun SettingsTab(
-    selectedTheme: PixelTheme,
-    onThemeChange: (PixelTheme) -> Unit,
-    primaryColor: Color,
-    containerColor: Color,
-    onContainerColor: Color,
     sharedPrefManager: SharedPrefManager,
     context: Context
 ) {
@@ -472,90 +894,33 @@ fun SettingsTab(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
-            .padding(20.dp)
+            .padding(16.dp)
     ) {
         Text(
-            text = "Preferences",
-            fontSize = 22.sp,
+            text = "System Diagnostics",
+            fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
-            color = Color.White,
+            color = PrimaryText,
             modifier = Modifier.padding(bottom = 16.dp)
         )
 
-        // Pixel Palette Theme Card
         Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(0.5.dp, Color(0xFF2F3033), RoundedCornerShape(28.dp)),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1F20)),
-            shape = RoundedCornerShape(28.dp)
+                .border(0.5.dp, BorderColor, RoundedCornerShape(16.dp)),
+            colors = CardDefaults.cardColors(containerColor = CardBg),
+            shape = RoundedCornerShape(16.dp)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(24.dp)
+                    .padding(20.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(bottom = 16.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Settings,
-                        contentDescription = "Themes",
-                        tint = primaryColor,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = "Pixel Palette Theme",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-                }
-
-                PixelTheme.values().forEach { theme ->
-                    ThemeSelectionRow(
-                        theme = theme,
-                        isSelected = selectedTheme == theme,
-                        onClick = { onThemeChange(theme) },
-                        primaryColor = primaryColor
-                    )
-                    if (theme != PixelTheme.CARBON_SLATE) {
-                        Divider(color = Color(0xFF2F3033), thickness = 0.5.dp)
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Diagnostic / Settings Card
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(0.5.dp, Color(0xFF2F3033), RoundedCornerShape(28.dp)),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1F20)),
-            shape = RoundedCornerShape(28.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(24.dp)
-            ) {
-                Text(
-                    text = "System Diagnostics",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    modifier = Modifier.padding(bottom = 12.dp)
-                )
-
-                DiagnosticRow(label = "Active URL Target", value = sharedPrefManager.streamUrl)
-                Divider(color = Color(0xFF2F3033), thickness = 0.5.dp, modifier = Modifier.padding(vertical = 10.dp))
-                DiagnosticRow(label = "Android Version", value = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
-                Divider(color = Color(0xFF2F3033), thickness = 0.5.dp, modifier = Modifier.padding(vertical = 10.dp))
-                DiagnosticRow(label = "App Packaging ID", value = context.packageName)
+                DiagnosticItem(label = "Synced URL", value = sharedPrefManager.streamUrl)
+                HorizontalDivider(color = BorderColor, modifier = Modifier.padding(vertical = 12.dp))
+                DiagnosticItem(label = "Companion Status", value = "Connected & Active")
+                HorizontalDivider(color = BorderColor, modifier = Modifier.padding(vertical = 12.dp))
+                DiagnosticItem(label = "Package Identifier", value = context.packageName)
 
                 Spacer(modifier = Modifier.height(24.dp))
 
@@ -566,121 +931,458 @@ fun SettingsTab(
                     },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(20.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = primaryColor
-                    ),
-                    border = BorderStroke(1.dp, Color(0xFF3F4043))
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = YouTubeRed),
+                    border = BorderStroke(1.dp, BorderColor)
                 ) {
                     Icon(Icons.Default.Refresh, contentDescription = "Reset")
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("RESET DEFAULT URL PREFERENCES")
+                    Text("RESET DEFAULT URL PREFERENCES", fontWeight = FontWeight.Bold)
                 }
             }
         }
-        
-        Spacer(modifier = Modifier.height(30.dp))
-    }
-}
 
-@Composable
-fun ThemeSelectionRow(
-    theme: PixelTheme,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-    primaryColor: Color
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onClick() }
-            .padding(vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // Color dot indicator
-        Box(
-            modifier = Modifier
-                .size(20.dp)
-                .clip(CircleShape)
-                .background(theme.primary)
-                .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
-        )
+        Spacer(modifier = Modifier.height(16.dp))
 
-        Spacer(modifier = Modifier.width(16.dp))
+        // Version & Developer Settings Card
+        val coroutineScope = rememberCoroutineScope()
+        val installedVersionName = remember { AppUpdateManager.getInstalledVersionName(context) }
+        val installedVersionCode = remember { AppUpdateManager.getInstalledVersionCode(context) }
 
-        Text(
-            text = theme.label,
-            fontSize = 15.sp,
-            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-            color = if (isSelected) Color.White else Color(0xFFC5C6D0),
-            modifier = Modifier.weight(1f)
-        )
+        var isCheckingUpdate by remember { mutableStateOf(false) }
+        var updateCheckResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
+        var isDownloadingUpdate by remember { mutableStateOf(false) }
+        var downloadProgress by remember { mutableStateOf(0) }
+        var downloadedApkFile by remember { mutableStateOf<File?>(null) }
+        var savedToDownloadsNote by remember { mutableStateOf(false) }
+        var updateErrorMessage by remember { mutableStateOf<String?>(null) }
 
-        if (isSelected) {
-            Icon(
-                Icons.Default.Check,
-                contentDescription = "Selected",
-                tint = primaryColor,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-    }
-}
+        var tapCount by remember { mutableStateOf(0) }
+        var isDevMode by remember { mutableStateOf(sharedPrefManager.isDeveloperModeEnabled) }
+        var allowPlayback by remember { mutableStateOf(sharedPrefManager.allowPlaybackWhileDriving) }
+        var showWarningDialog by remember { mutableStateOf(false) }
 
-@Composable
-fun DiagnosticRow(label: String, value: String) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = label,
-            fontSize = 12.sp,
-            color = Color(0xFF94A3B8),
-            fontWeight = FontWeight.Medium
-        )
-        Text(
-            text = value,
-            fontSize = 14.sp,
-            color = Color.White,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(top = 2.dp)
-        )
-    }
-}
-
-@Composable
-fun StatusCard(primaryColor: Color) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(0.5.dp, Color(0xFF2F3033), RoundedCornerShape(20.dp)),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1F20)),
-        shape = RoundedCornerShape(20.dp)
-    ) {
-        Row(
+        // App Updates Card (GitHub Releases)
+        Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .border(0.5.dp, BorderColor, RoundedCornerShape(16.dp)),
+            colors = CardDefaults.cardColors(containerColor = CardBg),
+            shape = RoundedCornerShape(16.dp)
         ) {
-            Box(
+            Column(
                 modifier = Modifier
-                    .size(10.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF34A853)) // Material Green
-            )
-            Spacer(modifier = Modifier.width(14.dp))
-            Column {
-                Text(
-                    text = "Companion Status Active",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-                Text(
-                    text = "Phone is synced and broadcasting to head unit",
-                    fontSize = 12.sp,
-                    color = Color(0xFF94A3B8)
-                )
+                    .fillMaxWidth()
+                    .padding(20.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "App Updates",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PrimaryText
+                        )
+                        Text(
+                            text = "Installed: v$installedVersionName (GitHub: naman29nd/YouTube-Auto)",
+                            fontSize = 11.sp,
+                            color = SecondaryText
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Default.SystemUpdate,
+                        contentDescription = "Updates",
+                        tint = YouTubeRed
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Button(
+                    onClick = {
+                        if (!isCheckingUpdate && !isDownloadingUpdate) {
+                            isCheckingUpdate = true
+                            updateErrorMessage = null
+                            downloadedApkFile = null
+                            savedToDownloadsNote = false
+                            coroutineScope.launch {
+                                val result = AppUpdateManager.checkForUpdate(context)
+                                updateCheckResult = result
+                                isCheckingUpdate = false
+                            }
+                        }
+                    },
+                    enabled = !isCheckingUpdate && !isDownloadingUpdate,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF272727),
+                        contentColor = PrimaryText
+                    )
+                ) {
+                    if (isCheckingUpdate) {
+                        CircularProgressIndicator(
+                            color = YouTubeRed,
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("CHECKING GITHUB...", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    } else {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("CHECK APP UPDATE", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
+
+                when (val result = updateCheckResult) {
+                    is UpdateCheckResult.UpToDate -> {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFF0E2414))
+                                .padding(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = "Up to date",
+                                tint = Color(0xFF4CAF50),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = result.message,
+                                color = Color(0xFFC8E6C9),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+
+                    is UpdateCheckResult.Error -> {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = result.message,
+                            color = YouTubeRed,
+                            fontSize = 12.sp
+                        )
+                    }
+
+                    is UpdateCheckResult.UpdateAvailable -> {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        HorizontalDivider(color = BorderColor)
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        val sizeLabel = AppUpdateManager.formatBytes(result.fileSizeBytes)
+                        Text(
+                            text = "New Update: ${result.releaseTitle}" + if (sizeLabel.isNotEmpty()) " ($sizeLabel)" else "",
+                            color = Color(0xFF4CAF50),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Latest tag: ${result.latestVersion}  •  Current: v${result.currentVersion}",
+                            color = SecondaryText,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
+                        )
+
+                        Text(
+                            text = "Changelog",
+                            color = PrimaryText,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFF121212))
+                                .border(0.5.dp, BorderColor, RoundedCornerShape(10.dp))
+                                .padding(12.dp)
+                        ) {
+                            Text(
+                                text = result.changelog,
+                                color = SecondaryText,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        if (isDownloadingUpdate) {
+                            LinearProgressIndicator(
+                                progress = { (downloadProgress / 100f).coerceIn(0f, 1f) },
+                                color = YouTubeRed,
+                                trackColor = BorderColor,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Downloading ${result.apkFileName}... $downloadProgress%",
+                                color = SecondaryText,
+                                fontSize = 12.sp
+                            )
+                        } else {
+                            val cachedApk = downloadedApkFile
+                            Button(
+                                onClick = {
+                                    updateErrorMessage = null
+                                    if (cachedApk != null && cachedApk.exists()) {
+                                        when (val installRes = AppUpdateManager.installApk(context, cachedApk)) {
+                                            InstallResult.NeedsInstallPermission -> {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Allow 'Install unknown apps' for YT Auto, then tap Install again.",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                            InstallResult.LaunchedInstaller -> Unit
+                                            is InstallResult.Error -> updateErrorMessage = installRes.message
+                                        }
+                                    } else {
+                                        isDownloadingUpdate = true
+                                        downloadProgress = 0
+                                        coroutineScope.launch {
+                                            when (val dl = AppUpdateManager.downloadUpdate(
+                                                context = context,
+                                                downloadUrl = result.downloadUrl,
+                                                apkFileName = result.apkFileName,
+                                                onProgress = { downloadProgress = it }
+                                            )) {
+                                                is DownloadUpdateResult.Success -> {
+                                                    isDownloadingUpdate = false
+                                                    downloadedApkFile = dl.apkFile
+                                                    savedToDownloadsNote = dl.savedToDownloads
+                                                    when (val installRes = AppUpdateManager.installApk(context, dl.apkFile)) {
+                                                        InstallResult.NeedsInstallPermission -> {
+                                                            Toast.makeText(
+                                                                context,
+                                                                "Enable 'Allow from this source', then tap Install Update.",
+                                                                Toast.LENGTH_LONG
+                                                            ).show()
+                                                        }
+                                                        InstallResult.LaunchedInstaller -> Unit
+                                                        is InstallResult.Error -> updateErrorMessage = installRes.message
+                                                    }
+                                                }
+                                                is DownloadUpdateResult.Error -> {
+                                                    isDownloadingUpdate = false
+                                                    updateErrorMessage = dl.message
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(20.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = YouTubeRed)
+                            ) {
+                                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (cachedApk != null && cachedApk.exists()) "INSTALL DOWNLOADED APK" else "DOWNLOAD & UPDATE",
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+
+                        if (savedToDownloadsNote) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Also saved to Downloads/YT Auto. If Android Auto hides the app after updating directly, open King Installer and install the saved APK from there.",
+                                color = SecondaryText,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp
+                            )
+                        }
+
+                        if (!updateErrorMessage.isNullOrEmpty()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = updateErrorMessage!!,
+                                color = YouTubeRed,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+
+                    null -> Unit
+                }
             }
         }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(0.5.dp, BorderColor, RoundedCornerShape(16.dp)),
+            colors = CardDefaults.cardColors(containerColor = CardBg),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "App Information",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = PrimaryText,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("App Version", color = SecondaryText, fontSize = 14.sp)
+                    Text(
+                        text = "Version $installedVersionName (Build $installedVersionCode)",
+                        color = PrimaryText,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable {
+                            if (!isDevMode) {
+                                tapCount++
+                                if (tapCount >= 10) {
+                                    sharedPrefManager.isDeveloperModeEnabled = true
+                                    isDevMode = true
+                                    Toast.makeText(context, "Developer Mode Unlocked!", Toast.LENGTH_LONG).show()
+                                } else if (tapCount >= 5) {
+                                    Toast.makeText(context, "You are now ${10 - tapCount} taps away from being a developer.", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    )
+                }
+
+                if (isDevMode) {
+                    HorizontalDivider(color = BorderColor, modifier = Modifier.padding(vertical = 12.dp))
+                    Text(
+                        text = "Developer Options",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = YouTubeRed,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Bypass Drive Restriction", color = PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text("Allow video playback while driving. Warning: Dangerous & Illegal!", color = SecondaryText, fontSize = 11.sp, lineHeight = 14.sp)
+                        }
+                        Switch(
+                            checked = allowPlayback,
+                            onCheckedChange = { checked ->
+                                if (checked) {
+                                    showWarningDialog = true
+                                } else {
+                                    sharedPrefManager.allowPlaybackWhileDriving = false
+                                    allowPlayback = false
+                                }
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = YouTubeRed,
+                                uncheckedThumbColor = SecondaryText,
+                                uncheckedTrackColor = BorderColor
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        // Warning Dialog for Driving Video Playback
+        if (showWarningDialog) {
+            AlertDialog(
+                onDismissRequest = { showWarningDialog = false },
+                title = { Text("Enable Driving Video Playback?", fontWeight = FontWeight.Bold, color = PrimaryText) },
+                text = {
+                    Text(
+                        "WARNING:\nWatching videos while driving is extremely dangerous and illegal in many regions. It can lead to severe accidents, injury, or death. " +
+                        "This feature is intended strictly for passengers or stationary testing.\n\n" +
+                        "By proceeding, you assume all liability for any consequences, accidents, or law violations.\n\n" +
+                        "Do you wish to proceed?",
+                        color = SecondaryText,
+                        fontSize = 13.sp
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            sharedPrefManager.allowPlaybackWhileDriving = true
+                            allowPlayback = true
+                            showWarningDialog = false
+                            Toast.makeText(context, "Bypass Enabled!", Toast.LENGTH_SHORT).show()
+                        }
+                    ) {
+                        Text("PROCEED", color = YouTubeRed, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { 
+                            showWarningDialog = false 
+                        }
+                    ) {
+                        Text("CANCEL", color = PrimaryText)
+                    }
+                },
+                containerColor = AmoledBg,
+                textContentColor = PrimaryText
+            )
+        }
+    }
+}
+
+@Composable
+fun ControlRoundButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    isHighlight: Boolean = false
+) {
+    val size = if (isHighlight) 56.dp else 44.dp
+    val iconSize = if (isHighlight) 28.dp else 20.dp
+    val containerBg = if (isHighlight) YouTubeRed else Color(0xFF272727)
+
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(containerBg)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = Color.White,
+            modifier = Modifier.size(iconSize)
+        )
     }
 }
 
@@ -688,24 +1390,23 @@ fun StatusCard(primaryColor: Color) {
 fun PresetButton(
     label: String,
     url: String,
-    onUrlChange: (String) -> Unit,
-    primaryColor: Color
+    onUrlChange: (String) -> Unit
 ) {
     Card(
         modifier = Modifier
             .clickable { onUrlChange(url) }
-            .border(0.5.dp, Color(0xFF3F4043), RoundedCornerShape(12.dp)),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF2B2D31)),
-        shape = RoundedCornerShape(12.dp)
+            .border(0.5.dp, BorderColor, RoundedCornerShape(8.dp)),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF272727)),
+        shape = RoundedCornerShape(8.dp)
     ) {
         Box(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = label,
-                color = Color.White,
-                fontSize = 13.sp,
+                color = PrimaryText,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Bold
             )
         }
@@ -716,8 +1417,7 @@ fun PresetButton(
 fun InstructionStepCard(
     number: Int,
     title: String,
-    description: String,
-    primaryColor: Color
+    description: String
 ) {
     var isExpanded by remember { mutableStateOf(false) }
 
@@ -725,14 +1425,14 @@ fun InstructionStepCard(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { isExpanded = !isExpanded }
-            .border(0.5.dp, Color(0xFF2F3033), RoundedCornerShape(20.dp)),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1F20)),
-        shape = RoundedCornerShape(20.dp)
+            .border(0.5.dp, BorderColor, RoundedCornerShape(16.dp)),
+        colors = CardDefaults.cardColors(containerColor = CardBg),
+        shape = RoundedCornerShape(16.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(20.dp)
+                .padding(16.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -740,33 +1440,33 @@ fun InstructionStepCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(24.dp)
                         .clip(CircleShape)
-                        .background(primaryColor.copy(alpha = 0.15f)),
+                        .background(YouTubeRed.copy(alpha = 0.15f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = number.toString(),
-                        color = primaryColor,
-                        fontSize = 14.sp,
+                        color = YouTubeRed,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
 
-                Spacer(modifier = Modifier.width(14.dp))
+                Spacer(modifier = Modifier.width(12.dp))
 
                 Text(
                     text = title,
-                    fontSize = 15.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White,
+                    color = PrimaryText,
                     modifier = Modifier.weight(1f)
                 )
 
                 Icon(
                     imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                     contentDescription = "Expand",
-                    tint = Color(0xFF94A3B8)
+                    tint = SecondaryText
                 )
             }
 
@@ -778,8 +1478,8 @@ fun InstructionStepCard(
                 Text(
                     text = description,
                     fontSize = 13.sp,
-                    color = Color(0xFFBDC1C6),
-                    modifier = Modifier.padding(top = 12.dp, start = 42.dp)
+                    color = SecondaryText,
+                    modifier = Modifier.padding(top = 10.dp, start = 36.dp)
                 )
             }
         }
@@ -787,30 +1487,33 @@ fun InstructionStepCard(
 }
 
 @Composable
-fun RemoteButton(
-    icon: ImageVector,
-    contentDescription: String,
-    onClick: () -> Unit,
-    primaryColor: Color,
-    isLarge: Boolean = false
-) {
-    val size = if (isLarge) 64.dp else 48.dp
-    val iconSize = if (isLarge) 32.dp else 24.dp
-    
-    Box(
-        modifier = Modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(if (isLarge) primaryColor else Color(0xFF2D3035))
-            .clickable { onClick() },
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = if (isLarge) Color(0xFF0F172A) else Color.White,
-            modifier = Modifier.size(iconSize)
+fun DiagnosticItem(label: String, value: String) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            color = SecondaryText,
+            fontWeight = FontWeight.Medium
         )
+        Text(
+            text = value,
+            fontSize = 14.sp,
+            color = PrimaryText,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(top = 2.dp)
+        )
+    }
+}
+
+fun formatTime(seconds: Float): String {
+    val totalSeconds = seconds.toInt()
+    val hours = totalSeconds / 3600
+    val minutes = (totalSeconds % 3600) / 60
+    val secs = totalSeconds % 60
+    return if (hours > 0) {
+        String.format("%d:%02d:%02d", hours, minutes, secs)
+    } else {
+        String.format("%d:%02d", minutes, secs)
     }
 }
 
@@ -819,12 +1522,9 @@ fun formatStreamInput(input: String): String {
     if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
         return trimmed
     }
-    // Check if it's a domain name (like youtube.com or google.com)
     if (trimmed.contains(".") && !trimmed.contains(" ")) {
         return "https://$trimmed"
     }
-    // Otherwise, treat strictly as a YouTube search query!
     val encodedQuery = java.net.URLEncoder.encode(trimmed, "UTF-8")
     return "https://m.youtube.com/results?search_query=$encodedQuery"
 }
-
