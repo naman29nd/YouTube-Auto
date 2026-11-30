@@ -19,6 +19,7 @@ fun MainNavigation() {
     val backStack = rememberNavBackStack(Main)
     val context = LocalContext.current
     val sharedPrefManager = remember { SharedPrefManager(context) }
+    var developerModeEnabled by remember { mutableStateOf(sharedPrefManager.isDeveloperModeEnabled) }
     val coroutineScope = rememberCoroutineScope()
     var updateUiState by remember { mutableStateOf(UpdateUiState()) }
 
@@ -110,6 +111,7 @@ fun MainNavigation() {
             entry<Main> {
                 MainScreen(
                     onItemClick = { navKey -> backStack.add(navKey) },
+                    developerModeEnabled = developerModeEnabled,
                     modifier = Modifier
                 )
             }
@@ -125,7 +127,11 @@ fun MainNavigation() {
             entry<AppInfoRoute> {
                 AppInfoScreen(
                     context = context,
-                    sharedPrefManager = sharedPrefManager,
+                    developerModeEnabled = developerModeEnabled,
+                    onUnlockDeveloperMode = {
+                        sharedPrefManager.isDeveloperModeEnabled = true
+                        developerModeEnabled = true
+                    },
                     onBack = { backStack.removeLastOrNull() }
                 )
             }

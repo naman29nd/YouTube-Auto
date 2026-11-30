@@ -49,13 +49,12 @@ fun SettingsMenuRow(
         Box(
             modifier = Modifier
                 .size(40.dp)
-                .clip(RoundedCornerShape(AppRadius.chip))
-                .background(AppColors.ButtonBg),
+                .controlSurface(RoundedCornerShape(AppRadius.chip)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
-                contentDescription = title,
+                contentDescription = null,
                 tint = accentColor,
                 modifier = Modifier.size(20.dp)
             )
@@ -439,13 +438,13 @@ fun AppUpdatesScreen(
 @Composable
 fun AppInfoScreen(
     context: Context,
-    sharedPrefManager: SharedPrefManager,
+    developerModeEnabled: Boolean,
+    onUnlockDeveloperMode: () -> Unit,
     onBack: () -> Unit
 ) {
     val installedVersionName = remember { AppUpdateManager.getInstalledVersionName(context) }
     val installedVersionCode = remember { AppUpdateManager.getInstalledVersionCode(context) }
     var tapCount by remember { mutableStateOf(0) }
-    var isDevMode by remember { mutableStateOf(sharedPrefManager.isDeveloperModeEnabled) }
 
     val features = remember {
         listOf(
@@ -509,11 +508,10 @@ fun AppInfoScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
-                            if (!isDevMode) {
+                            if (!developerModeEnabled) {
                                 tapCount++
                                 if (tapCount >= 10) {
-                                    sharedPrefManager.isDeveloperModeEnabled = true
-                                    isDevMode = true
+                                    onUnlockDeveloperMode()
                                     Toast.makeText(context, "Developer Options unlocked in Settings!", Toast.LENGTH_LONG).show()
                                 } else if (tapCount >= 5) {
                                     Toast.makeText(context, "${10 - tapCount} taps away from Developer Options.", Toast.LENGTH_SHORT).show()

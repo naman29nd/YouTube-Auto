@@ -28,7 +28,13 @@ import androidx.car.app.model.ActionStrip
 import androidx.car.app.model.CarIcon
 import androidx.car.app.model.Template
 import androidx.car.app.navigation.model.NavigationTemplate
+import com.example.youtubeauto.data.PlaybackSyncManager
+import com.example.youtubeauto.data.RemoteConnectionState
+import com.example.youtubeauto.data.RemoteDeliveryStatus
+import com.example.youtubeauto.data.RemotePageRequest
 import com.example.youtubeauto.data.SharedPrefManager
+import com.example.youtubeauto.data.VideoChapter
+import com.example.youtubeauto.data.matchesRemotePage
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONObject
@@ -103,6 +109,9 @@ class CustomCarAppScreen(carContext: CarContext) : Screen(carContext) {
 
     private val preferenceChangeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "stream_url") {
+            if (presentation?.isOpeningRemotePage(sharedPrefManager.streamUrl) == true) {
+                return@OnSharedPreferenceChangeListener
+            }
             mainHandler.post {
                 val activePresentation = presentation ?: return@post
                 val newUrl = sharedPrefManager.streamUrl
@@ -443,9 +452,7 @@ class CustomCarAppScreen(carContext: CarContext) : Screen(carContext) {
                             virtualDisplay?.resize(surfaceWidth, surfaceHeight, surfaceDpi)
                             virtualDisplay?.setSurface(surface)
                             presentation?.show()
-                            com.example.youtubeauto.data.PlaybackSyncManager.updateConnectionState(
-                                com.example.youtubeauto.data.RemoteConnectionState.CONNECTED
-                            )
+                            presentation?.let { PlaybackSyncManager.connectRemoteDisplay(it::openRemotePage) }
                             if (wasPlayingBeforeSurfaceDestroyed) {
                                 mainHandler.postDelayed({
                                     presentation?.play()
@@ -466,6 +473,7 @@ class CustomCarAppScreen(carContext: CarContext) : Screen(carContext) {
 
                     // 2. Fresh initialization or fallback
                     cleanupPresentation()
+                    PlaybackSyncManager.updateConnectionState(RemoteConnectionState.CONNECTING)
 
                     val displayManager = carContext.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
                     virtualDisplay = displayManager.createVirtualDisplay(
@@ -493,6 +501,7 @@ class CustomCarAppScreen(carContext: CarContext) : Screen(carContext) {
                             display = display,
                             startUrl = initialUrl,
                             onFullscreenChanged = { entered ->
+                                PlaybackSyncManager.updateCarFullscreen(entered)
                                 mainHandler.post { invalidate() }
                             },
                             onPlaybackUpdate = { title, channel, curTime, dur, isPlay, vId, pageUrl ->
@@ -503,9 +512,7 @@ class CustomCarAppScreen(carContext: CarContext) : Screen(carContext) {
                             }
                         )
                         presentation?.show()
-                        com.example.youtubeauto.data.PlaybackSyncManager.updateConnectionState(
-                            com.example.youtubeauto.data.RemoteConnectionState.CONNECTED
-                        )
+                        presentation?.let { PlaybackSyncManager.connectRemoteDisplay(it::openRemotePage) }
 
                         val hasGmsSpeed = carContext.checkSelfPermission("com.google.android.gms.permission.CAR_SPEED") == android.content.pm.PackageManager.PERMISSION_GRANTED
                         val hasAndroidSpeed = carContext.checkSelfPermission("android.car.permission.CAR_SPEED") == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -514,8 +521,11 @@ class CustomCarAppScreen(carContext: CarContext) : Screen(carContext) {
                         }
 
                         presentation?.updateDrivingRestrictionState(isCarMoving)
+                    } else {
+                        cleanupPresentation()
                     }
                 } catch (e: Exception) {
+                    cleanupPresentation()
                     e.printStackTrace()
                 }
             }
@@ -523,6 +533,9 @@ class CustomCarAppScreen(carContext: CarContext) : Screen(carContext) {
 
         override fun onSurfaceDestroyed(surfaceContainer: SurfaceContainer) {
             mainHandler.post {
+                if (presentation != null) {
+                    PlaybackSyncManager.updateConnectionState(RemoteConnectionState.DISPLAY_PAUSED)
+                }
                 android.util.Log.d("CustomCarAppScreen", "Surface destroyed (e.g. reverse camera). Pausing display without destroying WebView.")
                 unregisterSpeedListener()
                 pendingTapRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -650,6 +663,35 @@ class CarPresentation(
     private val onUrlNavigated: ((String) -> Unit)? = null
 ) : Presentation(context, display) {
 
+    private var remotePage: RemotePageRequest? = null
+    private var remotePageStarted = false
+
+    fun isOpeningRemotePage(url: String): Boolean = remotePage?.url == url
+
+    fun openRemotePage(request: RemotePageRequest) {
+        remotePage = request
+        remotePageStarted = false
+        try {
+            webView.stopLoading()
+            SharedPrefManager(context).streamUrl = request.url
+            if (isSimulatedFullscreen || customView != null) exitFullscreen()
+            webView.loadUrl(request.url)
+        } catch (_: RuntimeException) {
+            finishRemotePage(RemoteDeliveryStatus.LOAD_FAILED)
+        }
+    }
+
+    private fun finishRemotePage(status: RemoteDeliveryStatus) {
+        val request = remotePage ?: return
+        remotePage = null
+        PlaybackSyncManager.completeRemotePage(request, status)
+    }
+
+    private fun isRemoteTarget(url: String): Boolean {
+        val request = remotePage ?: return false
+        return matchesRemotePage(request.url, url)
+    }
+
     lateinit var rootLayout: FrameLayout
     lateinit var webView: WebView
     
@@ -741,7 +783,7 @@ class CarPresentation(
         (function() {
             var applyStyles = function() {
                 var style = document.getElementById('simulated-fullscreen-style');
-                if (!style) {
+                if (!style && document.head) {
                     style = document.createElement('style');
                     style.id = 'simulated-fullscreen-style';
                     style.innerHTML = `
@@ -762,21 +804,32 @@ class CarPresentation(
                             opacity: 0 !important;
                             pointer-events: none !important;
                         }
-                        .simulated-fullscreen {
+                        video.yt-auto-car-video {
                             position: fixed !important;
-                            top: 0 !important;
-                            left: 0 !important;
+                            inset: 0 !important;
                             width: 100vw !important;
                             height: 100vh !important;
+                            max-width: none !important;
+                            max-height: none !important;
+                            display: block !important;
+                            transform: none !important;
                             margin: 0 !important;
-                            z-index: 99999999 !important;
-                            background: black !important;
+                            padding: 0 !important;
+                            border: 0 !important;
                             border-radius: 0 !important;
-                            transition: none !important;
-                        }
-                        body.has-simulated-fullscreen {
-                            overflow: hidden !important;
+                            object-fit: contain !important;
                             background: black !important;
+                            z-index: 2147483647 !important;
+                        }
+                        .yt-auto-car-ancestor {
+                            transform: none !important;
+                            contain: none !important;
+                            filter: none !important;
+                            perspective: none !important;
+                            overflow: visible !important;
+                            clip-path: none !important;
+                            will-change: auto !important;
+                            z-index: 2147483647 !important;
                         }
                     `;
                     document.head.appendChild(style);
@@ -785,7 +838,7 @@ class CarPresentation(
             
             applyStyles();
             
-            if (!window.StyleObserverActive) {
+            if (document.documentElement && !window.StyleObserverActive) {
                 window.StyleObserverActive = true;
                 var observer = new MutationObserver(function() {
                     applyStyles();
@@ -793,86 +846,75 @@ class CarPresentation(
                 observer.observe(document.documentElement, { childList: true, subtree: true });
             }
             
-            var fullscreenElement = null;
-            
-            var customRequest = function() {
-                if (fullscreenElement === this) return Promise.resolve();
-                fullscreenElement = this;
-                this.classList.add('simulated-fullscreen');
-                document.body.classList.add('has-simulated-fullscreen');
-                
-                var events = ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange'];
-                events.forEach(function(evt) {
-                    var event = new Event(evt, { bubbles: true, cancelable: true });
-                    document.dispatchEvent(event);
-                });
-                
-                if (window.AndroidFullscreen) {
-                    window.AndroidFullscreen.onEnteredFullscreen();
+            if (window.ytAutoCarVideo) return;
+            var active = null;
+            var ancestors = [];
+            var usedPopover = false;
+            var observer = new MutationObserver(function() {
+                if (active && !active.isConnected) exit();
+            });
+            function exit() {
+                if (!active) return;
+                observer.disconnect();
+                active.removeEventListener('toggle', onToggle);
+                if (usedPopover) {
+                    if (active.matches(':popover-open')) active.hidePopover();
+                    active.removeAttribute('popover');
                 }
-                return Promise.resolve();
+                active.classList.remove('yt-auto-car-video');
+                ancestors.forEach(function(node) { node.classList.remove('yt-auto-car-ancestor'); });
+                ancestors = [];
+                active = null;
+                usedPopover = false;
+                window.AndroidFullscreen.onExitedFullscreen();
+            }
+            function onToggle() {
+                if (active && usedPopover && !active.matches(':popover-open')) exit();
+            }
+            window.ytAutoCarVideo = {
+                exit: exit,
+                enter: function() {
+                    if (active || document.fullscreenElement) return;
+                    var videos = Array.from(document.querySelectorAll('video'));
+                    var video = videos.find(function(v) { return !v.paused && v.getClientRects().length; }) ||
+                        videos.find(function(v) { return v.getClientRects().length; });
+                    if (!video) return;
+                    applyStyles();
+                    active = video;
+                    video.classList.add('yt-auto-car-video');
+                    if (video.showPopover && !video.hasAttribute('popover')) {
+                        try {
+                            video.setAttribute('popover', 'manual');
+                            video.showPopover();
+                            usedPopover = true;
+                            video.addEventListener('toggle', onToggle);
+                        } catch (error) {
+                            video.removeAttribute('popover');
+                        }
+                    }
+                    if (!usedPopover) {
+                        for (var parent = video.parentElement; parent; parent = parent.parentElement) {
+                            parent.classList.add('yt-auto-car-ancestor');
+                            ancestors.push(parent);
+                        }
+                    }
+                    observer.observe(document.documentElement, {subtree: true, childList: true});
+                    var rect = video.getBoundingClientRect();
+                    if (rect.width >= window.innerWidth - 2 && rect.height >= window.innerHeight - 2) {
+                        window.AndroidFullscreen.onEnteredFullscreen();
+                    } else {
+                        exit();
+                    }
+                }
             };
-            
-            Element.prototype.requestFullscreen = customRequest;
-            Element.prototype.webkitRequestFullscreen = customRequest;
-            Element.prototype.mozRequestFullScreen = customRequest;
-            Element.prototype.msRequestFullscreen = customRequest;
-            
-            var customExit = function() {
-                if (fullscreenElement) {
-                    fullscreenElement.classList.remove('simulated-fullscreen');
-                    document.body.classList.remove('has-simulated-fullscreen');
-                    fullscreenElement = null;
-                }
-                
-                var events = ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange'];
-                events.forEach(function(evt) {
-                    var event = new Event(evt, { bubbles: true, cancelable: true });
-                    document.dispatchEvent(event);
-                });
-                
-                if (window.AndroidFullscreen) {
-                    window.AndroidFullscreen.onExitedFullscreen();
-                }
-                return Promise.resolve();
-            };
-            
-            Document.prototype.exitFullscreen = customExit;
-            Document.prototype.webkitExitFullscreen = customExit;
-            Document.prototype.mozCancelFullScreen = customExit;
-            Document.prototype.msExitFullscreen = customExit;
-            
-            Object.defineProperty(document, 'fullscreenElement', {
-                get: function() { return fullscreenElement; },
-                configurable: true
-            });
-            Object.defineProperty(document, 'webkitFullscreenElement', {
-                get: function() { return fullscreenElement; },
-                configurable: true
-            });
-            
-            Object.defineProperty(document, 'fullscreenEnabled', {
-                get: function() { return true; },
-                configurable: true
-            });
-            Object.defineProperty(document, 'webkitFullscreenEnabled', {
-                get: function() { return true; },
-                configurable: true
-            });
-            Object.defineProperty(document, 'mozFullScreenEnabled', {
-                get: function() { return true; },
-                configurable: true
-            });
-            Object.defineProperty(document, 'msFullscreenEnabled', {
-                get: function() { return true; },
-                configurable: true
-            });
         })();
     """.trimIndent()
 
-    // JavaScript snippet that returns video state as a base64 encoded JSON string
-    private val videoStatePollJs = """
+    private val videoStatePollJs by lazy {
+        val metadataReader = context.assets.open("now-playing-metadata.js").bufferedReader().use { it.readText() }
+        """
         (function() {
+            $metadataReader
             var video = null;
             var videos = document.querySelectorAll('video');
             for (var i = 0; i < videos.length; i++) {
@@ -903,14 +945,8 @@ class CarPresentation(
             var title = "";
             var titleEl = document.querySelector('h2.slim-video-metadata-title, .ytm-slim-video-metadata-title, h1.media-item-metadata-title, .ytm-slim-video-information-holder .ytm-slim-video-metadata-title');
             if (titleEl) { title = titleEl.innerText; } else { title = document.title.replace(" - YouTube", ""); }
-            var channel = "";
-            var channelEl = document.querySelector('.slim-owner-icon-and-title .name, .ytm-slim-owner-renderer-title, .ytm-channel-name');
-            if (channelEl) { channel = channelEl.innerText; }
-            var avatarEl = document.querySelector('ytm-slim-owner-renderer img, .slim-owner-icon-and-title img, .ytm-channel-thumbnail-renderer img, a.slim-owner-profile-link img');
-            var channelAvatarUrl = (avatarEl && avatarEl.src && avatarEl.src.indexOf('http') === 0) ? avatarEl.src : "";
-            var metaEl = document.querySelector('.slim-video-metadata-subtitle, ytm-slim-video-information-renderer .secondary-text, .ytm-slim-video-metadata-subtitle');
-            var videoSubtitle = metaEl ? metaEl.innerText.replace(/\s+/g, ' ').trim() : "";
             var rawDur = video.duration;
+            var metadata = readNowPlayingMetadata(videoId, player, rawDur);
             var isLive = !isFinite(rawDur) || rawDur <= 0;
             
             var qualityLevels = [];
@@ -928,9 +964,11 @@ class CarPresentation(
                 "hasVideo": true,
                 "url": window.location.href,
                 "title": title || "",
-                "channel": channel || "",
-                "channelAvatarUrl": channelAvatarUrl || "",
-                "videoSubtitle": videoSubtitle || "",
+                "channel": metadata.channel,
+                "channelAvatarUrl": metadata.avatarUrl,
+                "videoSubtitle": metadata.subtitle,
+                "videoSummary": metadata.summary,
+                "chapters": metadata.chapters,
                 "currentTime": Math.round((video.currentTime || 0) * 10) / 10,
                 "duration": isFinite(rawDur) ? (Math.round((rawDur || 0) * 10) / 10) : 0,
                 "isPlaying": !video.paused,
@@ -939,13 +977,15 @@ class CarPresentation(
                 "playbackSpeed": video.playbackRate || 1.0,
                 "videoId": videoId,
                 "qualityLevels": qualityLevels || [],
-                "currentQuality": currentQuality || ""
+                "currentQuality": currentQuality || "",
+                "videoResolution": Math.min(video.videoWidth || 0, video.videoHeight || 0)
             };
             if (window.AndroidPlayback) {
                 window.AndroidPlayback.reportPlaybackState(JSON.stringify(data));
             }
         })();
-    """.trimIndent()
+        """.trimIndent()
+    }
 
     private val splashHtml = """
         <!DOCTYPE html>
@@ -1137,8 +1177,11 @@ class CarPresentation(
             }
 
             addJavascriptInterface(AndroidFullscreenInterface { entered ->
-                isSimulatedFullscreen = entered
-                onFullscreenChanged(entered)
+                mainHandler.post {
+                    if (!isPollerActive) return@post
+                    isSimulatedFullscreen = entered
+                    onFullscreenChanged(entered || customView != null)
+                }
             }, "AndroidFullscreen")
 
             addJavascriptInterface(AndroidPlaybackInterface(), "AndroidPlayback")
@@ -1146,7 +1189,11 @@ class CarPresentation(
             // Register Command Trigger Bridge
             com.example.youtubeauto.data.PlaybackSyncManager.onCommandTriggered = { js ->
                 mainHandler.post {
-                    if (js.startsWith("COOKIES:")) {
+                    if (js == PlaybackSyncManager.ENTER_CAR_FULLSCREEN) {
+                        enterFullscreenFromRemote()
+                    } else if (js == PlaybackSyncManager.EXIT_CAR_FULLSCREEN) {
+                        if (isSimulatedFullscreen || customView != null) exitFullscreen()
+                    } else if (js.startsWith("COOKIES:")) {
                         val cookieString = js.substringAfter("COOKIES:")
                         val cookieManager = android.webkit.CookieManager.getInstance()
                         cookieManager.setAcceptCookie(true)
@@ -1171,14 +1218,42 @@ class CarPresentation(
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                     super.onPageStarted(view, url, favicon)
+                    if (isSimulatedFullscreen) {
+                        isSimulatedFullscreen = false
+                        onFullscreenChanged(customView != null)
+                    }
+                    if (url != null && isRemoteTarget(url)) remotePageStarted = true
                     injectFullscreenHelper()
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
+                    if (url != null && remotePageStarted && url == view?.url && isRemoteTarget(url)) {
+                        finishRemotePage(RemoteDeliveryStatus.OPENED)
+                    }
                     injectFullscreenHelper()
                     if (url != null && !url.startsWith("about:") && !url.contains("accounts.google")) {
                         onUrlNavigated?.invoke(url)
+                    }
+                }
+
+                override fun onReceivedError(
+                    view: WebView,
+                    request: android.webkit.WebResourceRequest,
+                    error: android.webkit.WebResourceError
+                ) {
+                    if (request.isForMainFrame && isRemoteTarget(request.url.toString())) {
+                        finishRemotePage(RemoteDeliveryStatus.LOAD_FAILED)
+                    }
+                }
+
+                override fun onReceivedHttpError(
+                    view: WebView,
+                    request: android.webkit.WebResourceRequest,
+                    errorResponse: android.webkit.WebResourceResponse
+                ) {
+                    if (request.isForMainFrame && isRemoteTarget(request.url.toString())) {
+                        finishRemotePage(RemoteDeliveryStatus.LOAD_FAILED)
                     }
                 }
 
@@ -1204,7 +1279,7 @@ class CarPresentation(
             webChromeClient = object : WebChromeClient() {
                 override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
                     super.onShowCustomView(view, callback)
-                    if (customView != null) {
+                    if (view == null || customView != null) {
                         callback?.onCustomViewHidden()
                         return
                     }
@@ -1230,10 +1305,9 @@ class CarPresentation(
                     // Remove video view and restore WebView
                     rootLayout.removeView(activeCustomView)
                     customView = null
-                    customViewCallback?.onCustomViewHidden()
                     customViewCallback = null
-                    onFullscreenChanged(false)
-                    
+                    onFullscreenChanged(isSimulatedFullscreen)
+
                     webView.visibility = View.VISIBLE
                     restrictionOverlay?.bringToFront()
                 }
@@ -1405,11 +1479,30 @@ class CarPresentation(
                 val duration = json.optDouble("duration", 0.0)
                 val isBuffering = json.optBoolean("isBuffering", false)
                 val playbackSpeed = json.optDouble("playbackSpeed", 1.0)
-                val channel = json.optString("channel", "")
+                val previous = PlaybackSyncManager.playbackState.value
+                    .takeIf { it.videoId == videoId }
+                val channel = json.optString("channel", "").ifBlank { previous?.channel.orEmpty() }
+                val sameChannel = previous?.channel.isNullOrBlank() || previous.channel == channel
                 val channelAvatarUrl = json.optString("channelAvatarUrl", "")
+                    .ifBlank { previous?.takeIf { sameChannel }?.channelAvatarUrl.orEmpty() }
                 val videoSubtitle = json.optString("videoSubtitle", "")
+                    .ifBlank { previous?.videoSubtitle.orEmpty() }
+                val videoSummary = json.optString("videoSummary", "")
+                    .ifBlank { previous?.videoSummary.orEmpty() }
                 val isLive = json.optBoolean("isLive", false)
                 val currentQuality = json.optString("currentQuality", "")
+                val chapters = buildList {
+                    val markers = json.optJSONArray("chapters") ?: return@buildList
+                    for (index in 0 until markers.length()) {
+                        val marker = markers.optJSONObject(index) ?: continue
+                        val start = marker.optDouble("startSeconds").toFloat()
+                        val name = marker.optString("title").trim()
+                        if (start.isFinite() && start >= 0f && name.isNotEmpty()) {
+                            add(VideoChapter(name, start))
+                        }
+                    }
+                }.ifEmpty { previous?.chapters.orEmpty() }
+                val videoResolution = json.optInt("videoResolution")
                 val pageUrl = json.optString("url", "")
 
                 val qLevelsJson = json.optJSONArray("qualityLevels")
@@ -1420,11 +1513,18 @@ class CarPresentation(
                     }
                 }
 
-                // Throttle updates: only emit when playback state or video changes, or progress changes by at least 1s
+                // Publish late metadata even while paused; keep the existing progress throttle.
                 val timeDiff = Math.abs(currentTime - lastReportedTime)
                 val stateChanged = videoId != lastReportedVideoId ||
                                    isPlaying != lastReportedIsPlaying ||
                                    title != lastReportedTitle ||
+                                   channel != previous?.channel ||
+                                   channelAvatarUrl != previous.channelAvatarUrl ||
+                                   videoSubtitle != previous.videoSubtitle ||
+                                   videoSummary != previous.videoSummary ||
+                                   currentQuality != previous.currentQuality ||
+                                   videoResolution != previous.videoResolution ||
+                                   chapters != previous.chapters ||
                                    timeDiff >= 1.0
 
                 if (stateChanged) {
@@ -1440,6 +1540,7 @@ class CarPresentation(
                         channel = channel,
                         channelAvatarUrl = channelAvatarUrl,
                         videoSubtitle = videoSubtitle,
+                        videoSummary = videoSummary,
                         currentTime = currentTime,
                         duration = duration,
                         isPlaying = isPlaying,
@@ -1448,7 +1549,9 @@ class CarPresentation(
                         playbackSpeed = playbackSpeed,
                         videoId = videoId,
                         qualityLevels = qLevels,
-                        currentQuality = currentQuality
+                        currentQuality = currentQuality,
+                        videoResolution = videoResolution,
+                        chapters = chapters
                     )
                 }
             } else {
@@ -1505,12 +1608,21 @@ class CarPresentation(
         webView.evaluateJavascript(adBlockAndFullscreenJs, null)
     }
 
+    private fun enterFullscreenFromRemote() {
+        if (isCarMovingState || isSimulatedFullscreen || customView != null) return
+        injectFullscreenHelper()
+        webView.evaluateJavascript(
+            "window.ytAutoCarVideo && window.ytAutoCarVideo.enter();",
+            null
+        )
+    }
+
     fun exitFullscreen() {
         if (isSimulatedFullscreen) {
-            webView.evaluateJavascript("document.exitFullscreen();", null)
+            webView.evaluateJavascript("window.ytAutoCarVideo && window.ytAutoCarVideo.exit();", null)
         } else {
             // Triggers standard onHideCustomView to restore Web layout
-            webView.webChromeClient?.onHideCustomView()
+            customViewCallback?.onCustomViewHidden()
         }
     }
 

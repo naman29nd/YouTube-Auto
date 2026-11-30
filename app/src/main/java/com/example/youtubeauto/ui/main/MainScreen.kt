@@ -5,6 +5,10 @@ import android.content.Intent
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import kotlinx.coroutines.launch
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -25,10 +29,13 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -46,6 +53,8 @@ import com.example.youtubeauto.data.AppUpdateManager
 import com.example.youtubeauto.data.PlaybackState
 import com.example.youtubeauto.data.PlaybackSyncManager
 import com.example.youtubeauto.data.RemoteConnectionState
+import com.example.youtubeauto.data.RemoteDelivery
+import com.example.youtubeauto.data.RemoteDeliveryStatus
 import com.example.youtubeauto.data.SharedPrefManager
 import com.example.youtubeauto.data.UpdateCheckResult
 import com.example.youtubeauto.theme.AppColors
@@ -76,7 +85,8 @@ data class UpdateUiState(
 fun MainScreen(
     onItemClick: (NavKey) -> Unit,
     modifier: Modifier = Modifier,
-    viewModel: MainScreenViewModel? = null
+    viewModel: MainScreenViewModel? = null,
+    developerModeEnabled: Boolean = false
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -86,7 +96,12 @@ fun MainScreen(
     val selectedQualityPreference by PlaybackSyncManager.selectedQualityPreference.collectAsState()
 
     var urlInput by rememberSaveable { mutableStateOf("") }
-    var currentTab by rememberSaveable { mutableStateOf(0) }
+    val pager = rememberPagerState { 4 }
+    val scope = rememberCoroutineScope()
+    val currentTab = pager.currentPage
+    val selectPage: (Int) -> Unit = { page ->
+        scope.launch { pager.animateScrollToPage(page) }
+    }
 
     val triggerLogin = MainActivity.triggerLoginFlow.value
     var showAuthSheet by remember { mutableStateOf(false) }
@@ -144,41 +159,48 @@ fun MainScreen(
         bottomBar = {
             BottomNavigationBar(
                 currentTab = currentTab,
-                onSelectTab = { currentTab = it }
+                onSelectTab = selectPage
             )
         }
     ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .background(AppColors.BgBlack)
-        ) {
-            when (currentTab) {
-                0 -> RemoteControlTab(
-                    playbackState = playbackState,
-                    connectionState = connectionState,
-                    selectedQualityPreference = selectedQualityPreference,
-                    context = context,
-                    sharedPrefManager = sharedPrefManager,
-                    showAuthSheet = showAuthSheet,
-                    onAuthSheetChange = { showAuthSheet = it },
-                    onOpenSearch = { currentTab = 1 },
-                    onOpenSetup = { currentTab = 2 }
-                )
-                1 -> SearchTab(
-                    urlInput = urlInput,
-                    onUrlChange = { urlInput = it },
-                    connectionState = connectionState,
-                    sharedPrefManager = sharedPrefManager,
-                    context = context,
-                    focusManager = focusManager
-                )
-                2 -> SetupTab(context = context)
-                3 -> SettingsTab(
-                    context = context,
-                    onNavigate = onItemClick
-                )
+        HorizontalPager(
+            state = pager,
+            modifier = Modifier.fillMaxSize().padding(innerPadding),
+            verticalAlignment = Alignment.Top
+        ) { page ->
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                Box(Modifier.widthIn(max = RemoteContentWidth).fillMaxWidth()) {
+                    when (page) {
+                        0 -> RemoteControlTab(
+                            playbackState = playbackState,
+                            connectionState = connectionState,
+                            selectedQualityPreference = selectedQualityPreference,
+                            context = context,
+                            sharedPrefManager = sharedPrefManager,
+                            showAuthSheet = showAuthSheet,
+                            onAuthSheetChange = { showAuthSheet = it },
+                            onOpenSearch = { selectPage(1) },
+                            onOpenSetup = { selectPage(2) }
+                        )
+                        1 -> SearchTab(
+                            urlInput = urlInput,
+                            onUrlChange = { urlInput = it },
+                            connectionState = connectionState,
+                            context = context,
+                            focusManager = focusManager
+                        )
+                        2 -> SetupTab(context = context)
+                        3 -> SettingsTab(
+                            context = context,
+                            developerModeEnabled = developerModeEnabled,
+                            onNavigate = onItemClick
+                        )
+                    }
+                }
             }
         }
     }
@@ -196,63 +218,17 @@ fun RemoteControlTab(
     onOpenSearch: () -> Unit,
     onOpenSetup: () -> Unit
 ) {
-    val isConnected = connectionState == RemoteConnectionState.CONNECTED
+    val isConnected = connectionState.hasRemoteControls
     val scrollState = rememberScrollState()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
-            .padding(horizontal = AppSpacing.standard, vertical = AppSpacing.sm),
-        verticalArrangement = Arrangement.spacedBy(AppSpacing.standard)
+            .padding(start = 12.dp, end = 12.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Optional compact Sign-in banner when user hasn't linked Google account yet
-        if (!sharedPrefManager.isUserLoggedIn) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = AppColors.CardPrimary,
-                shape = RoundedCornerShape(AppRadius.card),
-                border = BorderStroke(1.dp, AppColors.BorderSubtle)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = AppSpacing.standard, vertical = AppSpacing.md),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Sign in to YouTube",
-                            color = AppColors.TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "Sync subscriptions and watch history to your car.",
-                            color = AppColors.TextSecondary,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(top = 2.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(AppSpacing.md))
-                    Button(
-                        onClick = { onAuthSheetChange(true) },
-                        shape = RoundedCornerShape(AppRadius.pill),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AppColors.RedPrimary,
-                            contentColor = AppColors.TextPrimary
-                        ),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        modifier = Modifier.height(36.dp)
-                    ) {
-                        Text("Sign in", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
-            }
-        }
-
-        // Google Authentication WebView Dialog (unchanged flow)
+        // Google Authentication WebView Dialog
         if (showAuthSheet) {
             Dialog(onDismissRequest = { onAuthSheetChange(false) }) {
                 Surface(
@@ -316,9 +292,12 @@ fun RemoteControlTab(
         }
 
         // Main Cohesive Media Controller Card (Thumbnail + Metadata + Seek Bar + Controls + Prev/Next)
+        val carFullscreen by PlaybackSyncManager.carFullscreen.collectAsState()
         NowPlayingCard(
             playbackState = playbackState,
             connectionState = connectionState,
+            carFullscreen = carFullscreen,
+            onToggleCarFullscreen = { PlaybackSyncManager.requestCarFullscreen(!carFullscreen) },
             onPlayPause = {
                 PlaybackSyncManager.sendCommand("var v=document.querySelector('video'); if(v){ v.paused ? v.play() : v.pause(); }")
             },
@@ -378,7 +357,51 @@ fun RemoteControlTab(
             }
         )
 
-        Spacer(modifier = Modifier.height(AppSpacing.xs))
+        // Optional compact Sign-in banner when user hasn't linked Google account yet
+        if (!sharedPrefManager.isUserLoggedIn) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = AppColors.CardPrimary,
+                shape = RoundedCornerShape(AppRadius.card),
+                border = BorderStroke(1.dp, AppColors.BorderSubtle)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = AppSpacing.standard, vertical = AppSpacing.md),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Sign in to YouTube",
+                            color = AppColors.TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Sync subscriptions and watch history to your car.",
+                            color = AppColors.TextSecondary,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(AppSpacing.md))
+                    Button(
+                        onClick = { onAuthSheetChange(true) },
+                        shape = RoundedCornerShape(AppRadius.pill),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AppColors.RedPrimary,
+                            contentColor = AppColors.TextPrimary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        modifier = Modifier.height(36.dp)
+                    ) {
+                        Text("Sign in", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -387,11 +410,19 @@ fun SearchTab(
     urlInput: String,
     onUrlChange: (String) -> Unit,
     connectionState: RemoteConnectionState,
-    sharedPrefManager: SharedPrefManager,
     context: Context,
     focusManager: androidx.compose.ui.focus.FocusManager
 ) {
     val scrollState = rememberScrollState()
+    val delivery by PlaybackSyncManager.remoteDelivery.collectAsState()
+    val sendQuery = {
+        if (urlInput.isNotBlank()) {
+            PlaybackSyncManager.requestRemotePage(formatStreamInput(urlInput))
+            focusManager.clearFocus()
+        } else {
+            Toast.makeText(context, "Enter a search query or YouTube link", Toast.LENGTH_SHORT).show()
+        }
+    }
     val shortcuts = remember {
         listOf(
             "YouTube Home" to "https://m.youtube.com",
@@ -404,24 +435,25 @@ fun SearchTab(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
-            .padding(horizontal = AppSpacing.standard, vertical = AppSpacing.sm),
+            .padding(start = 12.dp, end = 12.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(AppSpacing.standard)
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            color = AppColors.CardPrimary,
+            color = AppColors.BgBlack,
             shape = RoundedCornerShape(AppRadius.card),
-            border = BorderStroke(1.dp, AppColors.BorderSubtle)
+            border = BorderStroke(1.dp, PanelRim)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .background(PanelFill)
                     .padding(AppSpacing.lg)
             ) {
                 Text(
                     text = "Search YouTube",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
                     color = AppColors.TextPrimary
                 )
                 Text(
@@ -441,7 +473,7 @@ fun SearchTab(
                         focusedContainerColor = AppColors.SurfaceSecondary,
                         unfocusedContainerColor = AppColors.SurfaceSecondary,
                         focusedBorderColor = AppColors.RedPrimary,
-                        unfocusedBorderColor = AppColors.BorderSubtle,
+                        unfocusedBorderColor = PanelRim,
                         cursorColor = AppColors.RedPrimary
                     ),
                     leadingIcon = {
@@ -471,16 +503,21 @@ fun SearchTab(
                         imeAction = ImeAction.Search
                     ),
                     keyboardActions = KeyboardActions(
-                        onSearch = {
-                            if (urlInput.isNotBlank()) {
-                                val formatted = formatStreamInput(urlInput)
-                                sendUrlToCar(sharedPrefManager, formatted)
-                                Toast.makeText(context, "Sent to car screen", Toast.LENGTH_SHORT).show()
-                                focusManager.clearFocus()
-                            }
-                        }
+                        onSearch = { sendQuery() }
                     )
                 )
+
+                Spacer(modifier = Modifier.height(AppSpacing.md))
+
+                RemoteActionButton(
+                    onClick = sendQuery,
+                    modifier = Modifier.fillMaxWidth(),
+                    primary = true
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(AppSpacing.sm))
+                    Text("Send to car display", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                }
 
                 Spacer(modifier = Modifier.height(AppSpacing.standard))
 
@@ -502,16 +539,8 @@ fun SearchTab(
                         val isSelected = urlInput == url
                         Box(
                             modifier = Modifier
-                                .height(40.dp)
-                                .clip(RoundedCornerShape(AppRadius.chip))
-                                .background(if (isSelected) AppColors.RedPrimary else AppColors.ButtonBg)
-                                .then(
-                                    if (!isSelected) {
-                                        Modifier.border(0.5.dp, AppColors.BorderSubtle, RoundedCornerShape(AppRadius.chip))
-                                    } else {
-                                        Modifier
-                                    }
-                                )
+                                .heightIn(min = 44.dp)
+                                .controlSurface(RoundedCornerShape(AppRadius.chip), primary = isSelected)
                                 .clickable { onUrlChange(url) }
                                 .padding(horizontal = 14.dp),
                             contentAlignment = Alignment.Center
@@ -525,60 +554,72 @@ fun SearchTab(
                         }
                     }
                 }
-
-                Spacer(modifier = Modifier.height(AppSpacing.lg))
-
-                Button(
-                    onClick = {
-                        if (urlInput.isNotBlank()) {
-                            val formatted = formatStreamInput(urlInput)
-                            sendUrlToCar(sharedPrefManager, formatted)
-                            Toast.makeText(context, "Sent to car screen", Toast.LENGTH_SHORT).show()
-                            focusManager.clearFocus()
-                        } else {
-                            Toast.makeText(context, "Enter a search query or YouTube link", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    shape = RoundedCornerShape(AppRadius.pill),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = AppColors.RedPrimary,
-                        contentColor = AppColors.TextPrimary
-                    )
-                ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(AppSpacing.sm))
-                    Text("Send to car display", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                }
             }
         }
 
-        if (connectionState != RemoteConnectionState.CONNECTED) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = AppColors.CardPrimary,
-                shape = RoundedCornerShape(AppRadius.card),
-                border = BorderStroke(1.dp, AppColors.BorderSubtle)
-            ) {
-                Row(
-                    modifier = Modifier.padding(AppSpacing.standard),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.DirectionsCar,
-                        contentDescription = null,
-                        tint = AppColors.TextSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(AppSpacing.md))
-                    Text(
-                        text = "Your search will load as soon as YT Auto connects to your car display.",
-                        color = AppColors.TextSecondary,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp
-                    )
+        RemoteDeliveryCard(connectionState, delivery)
+    }
+}
+
+@Composable
+private fun RemoteDeliveryCard(connectionState: RemoteConnectionState, delivery: RemoteDelivery?) {
+    val status = delivery?.status
+    val isFailure = status == RemoteDeliveryStatus.LOAD_FAILED ||
+        status == RemoteDeliveryStatus.CONNECTION_LOST || status == RemoteDeliveryStatus.TIMED_OUT
+    val title = when (status) {
+        RemoteDeliveryStatus.WAITING_FOR_DISPLAY -> "Waiting for car display"
+        RemoteDeliveryStatus.LOADING -> "Opening on car display…"
+        RemoteDeliveryStatus.OPENED -> "Opened on car display"
+        RemoteDeliveryStatus.LOAD_FAILED -> "Car display couldn’t load the page"
+        RemoteDeliveryStatus.CONNECTION_LOST -> "Car display disconnected"
+        RemoteDeliveryStatus.TIMED_OUT -> "Car display didn’t confirm the page"
+        null -> when (connectionState) {
+            RemoteConnectionState.DISCONNECTED -> "Car display disconnected"
+            RemoteConnectionState.CONNECTING -> "Car app open · starting display"
+            RemoteConnectionState.CONNECTED -> "Car display ready"
+            RemoteConnectionState.DISPLAY_PAUSED -> "Car display temporarily unavailable"
+        }
+    }
+    val detail = when {
+        status == RemoteDeliveryStatus.WAITING_FOR_DISPLAY -> "Your latest request will send automatically when the display is ready."
+        status == RemoteDeliveryStatus.CONNECTION_LOST -> "Reconnect your car display and retry."
+        status == null && connectionState == RemoteConnectionState.DISCONNECTED ->
+            "Open YouTube Auto on the car display. You can send a search or link in the meantime."
+        else -> null
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = AppColors.BgBlack,
+        shape = RoundedCornerShape(AppRadius.card),
+        border = BorderStroke(1.dp, PanelRim)
+    ) {
+        Row(
+            modifier = Modifier.background(PanelFill).padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (status == RemoteDeliveryStatus.LOADING) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+            } else {
+                val (icon, tint) = when {
+                    isFailure -> Icons.Default.ErrorOutline to AppColors.StatusError
+                    status == RemoteDeliveryStatus.OPENED -> Icons.Default.CheckCircle to AppColors.StatusConnected
+                    else -> Icons.Default.DirectionsCar to AppColors.TextSecondary
+                }
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+            }
+
+            Column(Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }) {
+                Text(title, color = AppColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                if (detail != null) {
+                    Text(detail, color = AppColors.TextSecondary, fontSize = 12.sp, lineHeight = 17.sp)
+                }
+            }
+
+            if (isFailure) {
+                TextButton(onClick = { PlaybackSyncManager.requestRemotePage(delivery.request.url) }) {
+                    Text("Retry")
                 }
             }
         }
@@ -593,14 +634,14 @@ fun SetupTab(context: Context) {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
-            .padding(horizontal = AppSpacing.standard, vertical = AppSpacing.sm),
+            .padding(start = 12.dp, end = 12.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(AppSpacing.md)
     ) {
-        Column(modifier = Modifier.padding(bottom = AppSpacing.xs)) {
+        Column(modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)) {
             Text(
                 text = "Car connection guide",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
                 color = AppColors.TextPrimary
             )
             Text(
@@ -637,7 +678,7 @@ fun SetupTab(context: Context) {
 
         Spacer(modifier = Modifier.height(AppSpacing.xs))
 
-        Button(
+        RemoteActionButton(
             onClick = {
                 try {
                     val aaIntent = context.packageManager
@@ -651,15 +692,8 @@ fun SetupTab(context: Context) {
                     Toast.makeText(context, "Open Phone Settings → Android Auto", Toast.LENGTH_SHORT).show()
                 }
             },
-            shape = RoundedCornerShape(AppRadius.pill),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = AppColors.ButtonBg,
-                contentColor = AppColors.TextPrimary
-            ),
-            border = BorderStroke(1.dp, AppColors.BorderSubtle),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
+            modifier = Modifier.fillMaxWidth(),
+            primary = true
         ) {
             Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(AppSpacing.sm))
@@ -673,6 +707,7 @@ fun SetupTab(context: Context) {
 @Composable
 fun SettingsTab(
     context: Context,
+    developerModeEnabled: Boolean,
     onNavigate: (NavKey) -> Unit
 ) {
     val installedVersionName = remember { AppUpdateManager.getInstalledVersionName(context) }
@@ -681,23 +716,23 @@ fun SettingsTab(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = AppSpacing.standard, vertical = AppSpacing.sm)
+            .padding(start = 12.dp, end = 12.dp, bottom = 20.dp)
     ) {
         Text(
             text = "App settings",
-            fontSize = 18.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold,
             color = AppColors.TextPrimary,
             modifier = Modifier.padding(bottom = AppSpacing.md)
         )
 
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            color = AppColors.CardPrimary,
+            color = AppColors.BgBlack,
             shape = RoundedCornerShape(AppRadius.card),
-            border = BorderStroke(1.dp, AppColors.BorderSubtle)
+            border = BorderStroke(1.dp, PanelRim)
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxWidth().background(PanelFill)) {
                 SettingsMenuRow(
                     icon = Icons.Default.SystemUpdate,
                     title = "App updates",
@@ -718,13 +753,25 @@ fun SettingsTab(
                     subtitle = "Safety rules and legal policy",
                     onClick = { onNavigate(TermsRoute) }
                 )
-                HorizontalDivider(color = AppColors.BorderSubtle)
-                SettingsMenuRow(
-                    icon = Icons.Default.Build,
-                    title = "Developer options",
-                    subtitle = "Driving bypass and advanced controls",
-                    onClick = { onNavigate(DeveloperOptionsRoute) }
-                )
+            }
+        }
+
+        if (developerModeEnabled) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = AppColors.BgBlack,
+                shape = RoundedCornerShape(AppRadius.card),
+                border = BorderStroke(1.dp, PanelRim)
+            ) {
+                Box(modifier = Modifier.background(PanelFill)) {
+                    SettingsMenuRow(
+                        icon = Icons.Default.Build,
+                        title = "Developer options",
+                        subtitle = "Driving bypass and advanced controls",
+                        onClick = { onNavigate(DeveloperOptionsRoute) }
+                    )
+                }
             }
         }
     }
@@ -737,19 +784,25 @@ fun InstructionStepCard(
     description: String
 ) {
     var isExpanded by remember { mutableStateOf(number == 1) }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (isExpanded) 180f else 0f,
+        animationSpec = tween(180),
+        label = "setupStepChevron"
+    )
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .animateContentSize(animationSpec = tween(200))
-            .clickable { isExpanded = !isExpanded },
-        color = AppColors.CardPrimary,
+            .animateContentSize(animationSpec = tween(200)),
+        color = AppColors.BgBlack,
         shape = RoundedCornerShape(AppRadius.card),
-        border = BorderStroke(1.dp, AppColors.BorderSubtle)
+        border = BorderStroke(1.dp, PanelRim)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .background(PanelFill)
+                .clickable { isExpanded = !isExpanded }
                 .padding(AppSpacing.standard)
         ) {
             Row(
@@ -759,13 +812,12 @@ fun InstructionStepCard(
                 Box(
                     modifier = Modifier
                         .size(28.dp)
-                        .clip(CircleShape)
-                        .background(AppColors.RedPrimary.copy(alpha = 0.16f)),
+                        .controlSurface(CircleShape, primary = isExpanded),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = number.toString(),
-                        color = AppColors.RedPrimary,
+                        color = AppColors.TextPrimary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -782,9 +834,10 @@ fun InstructionStepCard(
                 )
 
                 Icon(
-                    imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                    imageVector = Icons.Default.KeyboardArrowDown,
                     contentDescription = if (isExpanded) "Collapse" else "Expand",
-                    tint = AppColors.TextSecondary
+                    tint = AppColors.TextSecondary,
+                    modifier = Modifier.rotate(chevronRotation)
                 )
             }
 

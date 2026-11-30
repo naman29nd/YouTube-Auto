@@ -1,9 +1,17 @@
 package com.example.youtubeauto.ui.main
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -21,6 +29,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.DirectionsCar
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -33,7 +44,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -51,10 +61,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.youtubeauto.data.PlaybackState
+import com.example.youtubeauto.data.VideoChapter
 import com.example.youtubeauto.data.RemoteConnectionState
 import com.example.youtubeauto.theme.AppColors
 import com.example.youtubeauto.theme.AppRadius
 import com.example.youtubeauto.theme.AppSpacing
+
+internal val RemoteContentWidth = 520.dp
 
 /**
  * Top application bar featuring YouTube Auto branding on the left and
@@ -66,57 +79,68 @@ fun RemoteHeader(
     subtitle: String = "Remote",
     modifier: Modifier = Modifier
 ) {
-    Row(
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .background(AppColors.BgBlack)
-            .statusBarsPadding()
-            .padding(horizontal = AppSpacing.standard, vertical = AppSpacing.md),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+            .statusBarsPadding(),
+        contentAlignment = Alignment.Center
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.weight(1f, fill = false)
+        BoxWithConstraints(
+            modifier = Modifier.widthIn(max = RemoteContentWidth).fillMaxWidth()
         ) {
-            Box(
+            val compact = maxWidth < 360.dp
+            Row(
                 modifier = Modifier
-                    .size(width = 44.dp, height = 31.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(AppColors.RedPrimary),
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .padding(horizontal = if (compact) 12.dp else 18.dp)
+                    .padding(top = 20.dp, bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Default.PlayArrow,
-                    contentDescription = "YouTube Auto",
-                    tint = AppColors.TextPrimary,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-            Spacer(modifier = Modifier.width(AppSpacing.md))
-            Column {
-                Text(
-                    text = "YouTube Auto",
-                    color = AppColors.TextPrimary,
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = subtitle,
-                    color = AppColors.TextSecondary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 11.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = if (compact) 37.dp else 45.dp, height = if (compact) 27.dp else 31.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(AppColors.RedPrimary),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            tint = AppColors.TextPrimary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "YouTube Auto",
+                            color = AppColors.TextPrimary,
+                            fontSize = if (compact) 17.sp else 21.sp,
+                            lineHeight = if (compact) 20.sp else 24.sp,
+                            letterSpacing = (-0.35).sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = subtitle,
+                            color = AppColors.TextSecondary,
+                            fontSize = if (compact) 14.sp else 16.sp,
+                            lineHeight = 19.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                ConnectionStatusCard(connectionState = connectionState)
             }
         }
-
-        Spacer(modifier = Modifier.width(AppSpacing.sm))
-
-        ConnectionStatusCard(connectionState = connectionState)
     }
 }
 
@@ -128,33 +152,34 @@ fun ConnectionStatusCard(
     val dotColor by animateColorAsState(
         targetValue = when (connectionState) {
             RemoteConnectionState.CONNECTED -> AppColors.StatusConnected
-            RemoteConnectionState.CONNECTING -> AppColors.StatusConnecting
-            RemoteConnectionState.DISCONNECTED -> AppColors.StatusError
+            RemoteConnectionState.CONNECTING, RemoteConnectionState.DISPLAY_PAUSED -> AppColors.StatusConnecting
+            RemoteConnectionState.DISCONNECTED -> AppColors.TextSecondary
         },
         animationSpec = tween(180),
         label = "statusDotColor"
     )
 
     val statusText = when (connectionState) {
-        RemoteConnectionState.CONNECTED -> "Connected"
-        RemoteConnectionState.CONNECTING -> "Connecting…"
+        RemoteConnectionState.CONNECTED -> "Display ready"
+        RemoteConnectionState.CONNECTING -> "Starting display…"
+        RemoteConnectionState.DISPLAY_PAUSED -> "Display paused"
         RemoteConnectionState.DISCONNECTED -> "Disconnected"
     }
 
     Surface(
-        modifier = modifier.semantics {
+        modifier = modifier.widthIn(max = 150.dp).semantics {
             contentDescription = "Android Auto $statusText"
         },
         color = AppColors.CardPrimary,
         shape = RoundedCornerShape(AppRadius.statusCard),
-        border = BorderStroke(1.dp, AppColors.BorderSubtle)
+        border = BorderStroke(1.dp, Color(0xFF505050))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = Icons.Default.DirectionsCar,
+                imageVector = Icons.Outlined.DirectionsCar,
                 contentDescription = null,
                 tint = AppColors.TextPrimary,
                 modifier = Modifier.size(22.dp)
@@ -164,9 +189,11 @@ fun ConnectionStatusCard(
                 Text(
                     text = "Android Auto",
                     color = AppColors.TextPrimary,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
+                    lineHeight = 15.sp,
                     fontWeight = FontWeight.Medium,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -191,8 +218,10 @@ fun ConnectionStatusCard(
                         text = statusText,
                         color = dotColor,
                         fontSize = 12.sp,
+                        lineHeight = 15.sp,
                         fontWeight = FontWeight.Medium,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -208,6 +237,8 @@ fun ConnectionStatusCard(
 fun NowPlayingCard(
     playbackState: PlaybackState,
     connectionState: RemoteConnectionState,
+    carFullscreen: Boolean,
+    onToggleCarFullscreen: () -> Unit,
     onPlayPause: () -> Unit,
     onRewind10: () -> Unit,
     onForward10: () -> Unit,
@@ -220,12 +251,12 @@ fun NowPlayingCard(
     onOpenSearch: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isConnected = connectionState == RemoteConnectionState.CONNECTED
+    val isConnected = connectionState.hasRemoteControls
     val hasActiveVideo = isConnected && playbackState.videoId.isNotEmpty()
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = AppColors.CardPrimary,
+        color = AppColors.BgBlack,
         shape = RoundedCornerShape(AppRadius.card),
         border = BorderStroke(1.dp, AppColors.BorderSubtle)
     ) {
@@ -246,7 +277,11 @@ fun NowPlayingCard(
                         videoId = playbackState.videoId,
                         isPlaying = playbackState.isPlaying,
                         isBuffering = playbackState.isBuffering,
-                        activeQualityBadge = mapTechnicalQualityBadge(playbackState.currentQuality),
+                        activeQualityBadge = mapTechnicalQualityBadge(playbackState.currentQuality)
+                            .ifEmpty { playbackState.videoResolution.takeIf { it > 0 }?.let { "${it}p" }.orEmpty() },
+                        carFullscreen = carFullscreen,
+                        fullscreenEnabled = connectionState == RemoteConnectionState.CONNECTED,
+                        onToggleCarFullscreen = onToggleCarFullscreen,
                         onTogglePlayPause = onPlayPause
                     )
                 }
@@ -255,10 +290,12 @@ fun NowPlayingCard(
             // 2. Video Metadata (or clean inactive state summary)
             if (hasActiveVideo) {
                 VideoMetadataSection(
+                    videoId = playbackState.videoId,
                     title = playbackState.title.ifBlank { "Playing on Android Auto" },
-                    channel = playbackState.channel.ifBlank { "YouTube" },
+                    channel = playbackState.channel,
                     channelAvatarUrl = playbackState.channelAvatarUrl,
                     videoSubtitle = playbackState.videoSubtitle,
+                    videoSummary = playbackState.videoSummary,
                     onNavigateBack = onNavigateBack,
                     onReloadCarScreen = onReloadCarScreen
                 )
@@ -269,13 +306,13 @@ fun NowPlayingCard(
                 )
             }
 
-            HorizontalDivider(
-                color = AppColors.BorderSubtle.copy(alpha = 0.65f),
-                modifier = Modifier.padding(horizontal = AppSpacing.standard)
-            )
+            if (!hasActiveVideo) {
+                HorizontalDivider(color = AppColors.BorderSubtle)
+            }
 
             // 3. Progress Bar & Timestamps
             PlaybackProgressBar(
+                chapters = if (hasActiveVideo) playbackState.chapters else emptyList(),
                 currentTimeSeconds = if (hasActiveVideo) playbackState.currentTime.toFloat() else 0f,
                 durationSeconds = if (hasActiveVideo) playbackState.duration.toFloat() else 0f,
                 isPlaying = hasActiveVideo && playbackState.isPlaying,
@@ -296,7 +333,7 @@ fun NowPlayingCard(
                 onNext = onNext
             )
 
-            Spacer(modifier = Modifier.height(AppSpacing.standard))
+            Spacer(modifier = Modifier.height(8.dp))
 
             // 5. Large Previous & Next Pill Buttons
             PlaybackNavigationButtons(
@@ -304,9 +341,9 @@ fun NowPlayingCard(
                 onPrevious = onPrevious,
                 onNext = onNext,
                 modifier = Modifier.padding(
-                    start = AppSpacing.standard,
-                    end = AppSpacing.standard,
-                    bottom = AppSpacing.standard
+                    start = 12.dp,
+                    end = 12.dp,
+                    bottom = 15.dp
                 )
             )
         }
@@ -319,28 +356,32 @@ private fun VideoThumbnail(
     isPlaying: Boolean,
     isBuffering: Boolean,
     activeQualityBadge: String,
+    carFullscreen: Boolean,
+    fullscreenEnabled: Boolean,
+    onToggleCarFullscreen: () -> Unit,
     onTogglePlayPause: () -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(16f / 9f)
-            .clip(RoundedCornerShape(topStart = AppRadius.card, topEnd = AppRadius.card))
+            .aspectRatio(2f)
+            .clip(RoundedCornerShape(AppRadius.card))
             .background(AppColors.BgBlack)
-            .clickable(
-                role = Role.Button,
-                onClickLabel = if (isPlaying) "Pause video" else "Play video"
-            ) {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onTogglePlayPause()
-            }
     ) {
         AsyncImage(
             model = "https://img.youtube.com/vi/$videoId/hqdefault.jpg",
             contentDescription = "Current video thumbnail",
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = if (isPlaying) "Pause video" else "Play video"
+                ) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onTogglePlayPause()
+                }
         )
 
         // Subtle dark vignette at bottom for badge contrast
@@ -359,7 +400,7 @@ private fun VideoThumbnail(
         // Center translucent Play/Pause button (with buffering indicator when buffering)
         Box(
             modifier = Modifier
-                .size(58.dp)
+                .size(59.dp)
                 .align(Alignment.Center)
                 .clip(CircleShape)
                 .background(Color.Black.copy(alpha = 0.58f))
@@ -373,12 +414,7 @@ private fun VideoThumbnail(
                     modifier = Modifier.size(26.dp)
                 )
             } else {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = if (isPlaying) "Pause" else "Play",
-                    tint = AppColors.TextPrimary,
-                    modifier = Modifier.size(30.dp)
-                )
+                PlaybackToggleIcon(isPlaying = isPlaying, size = 34.dp)
             }
         }
 
@@ -386,10 +422,10 @@ private fun VideoThumbnail(
         if (activeQualityBadge.isNotEmpty()) {
             Surface(
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
+                    .align(Alignment.TopEnd)
                     .padding(12.dp),
                 color = Color.Black.copy(alpha = 0.72f),
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(10.dp),
                 border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.18f))
             ) {
                 Text(
@@ -399,6 +435,30 @@ private fun VideoThumbnail(
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                 )
+            }
+        }
+
+        val fullscreenLabel = if (carFullscreen) "Exit car fullscreen" else "Car fullscreen"
+        Surface(
+            onClick = onToggleCarFullscreen,
+            enabled = fullscreenEnabled,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
+            color = Color.Black.copy(alpha = 0.72f),
+            contentColor = if (fullscreenEnabled) AppColors.TextPrimary else AppColors.TextSecondary,
+            shape = RoundedCornerShape(AppRadius.pill),
+            border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.30f))
+        ) {
+            Row(
+                modifier = Modifier.heightIn(min = 38.dp).padding(horizontal = 10.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = if (carFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                    contentDescription = null,
+                    modifier = Modifier.size(19.dp)
+                )
+                Text(fullscreenLabel, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
             }
         }
     }
@@ -542,49 +602,44 @@ private fun NoActiveVideoPlaceholder(onOpenSearch: () -> Unit) {
 
 @Composable
 private fun VideoMetadataSection(
+    videoId: String,
     title: String,
     channel: String,
     channelAvatarUrl: String,
     videoSubtitle: String,
+    videoSummary: String,
     onNavigateBack: () -> Unit,
     onReloadCarScreen: () -> Unit
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember(videoId) { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
 
-    val metaLine = buildString {
-        append(channel)
-        if (videoSubtitle.isNotBlank()) {
-            append(" · ")
-            append(videoSubtitle)
-        }
-    }
+    val details = if (expanded) videoSubtitle.ifBlank { videoSummary } else videoSummary
 
+    val shape = RoundedCornerShape(bottomStart = AppRadius.card, bottomEnd = AppRadius.card)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .animateContentSize(animationSpec = tween(200))
-            .padding(horizontal = AppSpacing.standard, vertical = 14.dp),
-        verticalAlignment = Alignment.Top
+            .background(AppColors.CardPrimary, shape)
+            .border(1.dp, AppColors.BorderSubtle, shape)
+            .padding(start = 11.dp, end = 5.dp, top = 10.dp, bottom = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         // Channel Avatar (actual avatar if available, clean monogram placeholder otherwise)
         Box(
             modifier = Modifier
-                .size(42.dp)
+                .size(38.dp)
+                .align(Alignment.Top)
                 .clip(RoundedCornerShape(AppRadius.chip))
                 .background(AppColors.SurfaceSecondary)
                 .border(0.8.dp, AppColors.BorderSubtle, RoundedCornerShape(AppRadius.chip)),
             contentAlignment = Alignment.Center
         ) {
-            if (channelAvatarUrl.isNotEmpty()) {
-                AsyncImage(
-                    model = channelAvatarUrl,
-                    contentDescription = "$channel avatar",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
+            val initial = channel.firstOrNull()?.uppercaseChar()?.toString()
+            if (initial == null) {
+                Icon(Icons.Default.Person, contentDescription = null, tint = AppColors.TextSecondary)
             } else {
-                val initial = channel.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "Y"
                 Text(
                     text = initial,
                     color = AppColors.TextPrimary,
@@ -592,9 +647,17 @@ private fun VideoMetadataSection(
                     fontWeight = FontWeight.Bold
                 )
             }
+            if (channelAvatarUrl.isNotEmpty()) {
+                AsyncImage(
+                    model = channelAvatarUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
-        Spacer(modifier = Modifier.width(AppSpacing.md))
+        Spacer(modifier = Modifier.width(10.dp))
 
         Column(
             modifier = Modifier
@@ -604,38 +667,57 @@ private fun VideoMetadataSection(
             Text(
                 text = title,
                 color = AppColors.TextPrimary,
-                fontSize = 17.sp,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
-                lineHeight = 22.sp,
+                lineHeight = 19.sp,
                 maxLines = if (expanded) 8 else 2,
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(3.dp))
-            Text(
-                text = metaLine,
-                color = AppColors.TextSecondary,
-                fontSize = 13.sp,
-                maxLines = if (expanded) 3 else 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (channel.isNotBlank()) {
+                    Text(
+                        text = channel,
+                        modifier = if (details.isNotBlank()) Modifier.weight(1f, fill = false) else Modifier,
+                        color = AppColors.TextSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (channel.isNotBlank() && details.isNotBlank()) {
+                    Text(" · ", color = AppColors.TextSecondary, fontSize = 12.sp)
+                }
+                if (details.isNotBlank() || channel.isBlank()) {
+                    Text(
+                        text = details.ifBlank { "Video details unavailable" },
+                        color = AppColors.TextSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
 
         // Expand/Collapse chevron + Compact Overflow Menu preserving Back & Reload
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(
                 onClick = { expanded = !expanded },
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(40.dp)
             ) {
                 Icon(
                     imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                    contentDescription = if (expanded) "Collapse video title" else "Expand video title",
-                    tint = AppColors.TextSecondary
+                    contentDescription = if (expanded) "Collapse video details" else "Expand video details",
+                    tint = AppColors.TextPrimary
                 )
             }
             Box {
                 IconButton(
                     onClick = { menuExpanded = true },
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.MoreVert,
@@ -722,6 +804,7 @@ private fun ConnectedIdleHeader(
  */
 @Composable
 fun PlaybackProgressBar(
+    chapters: List<VideoChapter>,
     currentTimeSeconds: Float,
     durationSeconds: Float,
     isPlaying: Boolean,
@@ -756,11 +839,17 @@ fun PlaybackProgressBar(
         else -> liveFraction
     }
     val displaySeconds = if (isDragging) (dragFraction * safeDuration) else interpolatedTime
+    val visibleChapters = remember(chapters, durationSeconds, isSeekable) {
+        if (isSeekable) chapters.filter { it.startSeconds < durationSeconds } else emptyList()
+    }
+    val activeChapter = visibleChapters.lastOrNull { it.startSeconds <= displaySeconds }
+    var showChapters by remember(visibleChapters) { mutableStateOf(false) }
+
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = AppSpacing.standard, vertical = 8.dp)
+            .padding(horizontal = 16.dp, vertical = 4.dp)
     ) {
         Box(
             modifier = Modifier
@@ -797,13 +886,15 @@ fun PlaybackProgressBar(
                                 )
                             }
                     } else {
-                        Modifier
+                        Modifier.pointerInput(Unit) {
+                            detectHorizontalDragGestures { _, _ -> }
+                        }
                     }
                 ),
             contentAlignment = Alignment.Center
         ) {
             Canvas(modifier = Modifier.fillMaxWidth().height(16.dp)) {
-                val trackHeight = 4.dp.toPx()
+                val trackHeight = 4.5.dp.toPx()
                 val centerY = size.height / 2f
                 val corner = CornerRadius(trackHeight / 2f, trackHeight / 2f)
 
@@ -824,8 +915,20 @@ fun PlaybackProgressBar(
                     )
                 }
 
+                visibleChapters.forEach { chapter ->
+                    if (chapter.startSeconds > 0f) {
+                        val x = size.width * chapter.startSeconds / safeDuration
+                        drawLine(
+                            color = AppColors.BgBlack,
+                            start = Offset(x, centerY - trackHeight / 2f),
+                            end = Offset(x, centerY + trackHeight / 2f),
+                            strokeWidth = 2.dp.toPx()
+                        )
+                    }
+                }
+
                 if (isSeekable) {
-                    val thumbRadius = (if (isDragging) 8.dp else 6.5.dp).toPx()
+                    val thumbRadius = (if (isDragging) 8.dp else 7.dp).toPx()
                     val thumbX = activeWidth.coerceIn(thumbRadius, (size.width - thumbRadius).coerceAtLeast(thumbRadius))
                     drawCircle(
                         color = AppColors.RedPrimary,
@@ -843,16 +946,59 @@ fun PlaybackProgressBar(
         ) {
             Text(
                 text = if (isLive) "Live" else formatTime(displaySeconds),
-                color = if (isLive) AppColors.RedPrimary else AppColors.TextSecondary,
+                color = if (isLive) AppColors.RedPrimary else AppColors.TextPrimary,
                 fontSize = 13.sp,
+                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
                 fontWeight = FontWeight.Medium
             )
             Text(
                 text = if (isLive) "LIVE" else formatTime(durationSeconds),
-                color = AppColors.TextSecondary,
+                color = AppColors.TextPrimary,
                 fontSize = 13.sp,
+                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
                 fontWeight = FontWeight.Medium
             )
+        }
+
+        if (visibleChapters.isNotEmpty()) {
+            Box {
+                TextButton(
+                    onClick = { showChapters = true },
+                    contentPadding = PaddingValues(horizontal = 6.dp),
+                    modifier = Modifier.widthIn(max = 280.dp)
+                ) {
+                    Icon(Icons.Default.List, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = activeChapter?.title ?: "Chapters",
+                        modifier = Modifier.weight(1f, fill = false),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Icon(
+                        Icons.Default.KeyboardArrowDown,
+                        contentDescription = "Show chapters",
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+                DropdownMenu(
+                    expanded = showChapters,
+                    onDismissRequest = { showChapters = false },
+                    modifier = Modifier.heightIn(max = 340.dp)
+                ) {
+                    visibleChapters.forEach { chapter ->
+                        DropdownMenuItem(
+                            text = { Text(chapter.title) },
+                            trailingIcon = { Text(formatTime(chapter.startSeconds), color = AppColors.TextSecondary) },
+                            onClick = {
+                                showChapters = false
+                                onSeekTo(chapter.startSeconds)
+                            }
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -869,66 +1015,94 @@ fun PlaybackControls(
     onNext: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = AppSpacing.standard, vertical = AppSpacing.sm),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 16.dp, vertical = 9.dp)
     ) {
-        PlaybackCircleButton(
-            icon = Icons.Default.SkipPrevious,
-            contentDescription = "Previous video",
-            enabled = navButtonsEnabled,
-            size = 48.dp,
-            iconSize = 24.dp,
-            onClick = onPrevious
-        )
-        PlaybackCircleButton(
-            icon = Icons.Default.Replay10,
-            contentDescription = "Rewind 10 seconds",
-            enabled = controlsEnabled,
-            size = 48.dp,
-            iconSize = 24.dp,
-            onClick = onRewind10
-        )
-        PlaybackCircleButton(
-            icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-            contentDescription = if (isPlaying) "Pause video" else "Play video",
-            enabled = controlsEnabled,
-            size = 70.dp,
-            iconSize = 32.dp,
-            isPrimary = true,
-            onClick = onPlayPause
-        )
-        PlaybackCircleButton(
-            icon = Icons.Default.Forward10,
-            contentDescription = "Forward 10 seconds",
-            enabled = controlsEnabled,
-            size = 48.dp,
-            iconSize = 24.dp,
-            onClick = onForward10
-        )
-        PlaybackCircleButton(
-            icon = Icons.Default.SkipNext,
-            contentDescription = "Next video",
-            enabled = navButtonsEnabled,
-            size = 48.dp,
-            iconSize = 24.dp,
-            onClick = onNext
+        val secondarySize = (maxWidth * 0.146f).coerceAtMost(54.dp)
+        val primarySize = (maxWidth * 0.195f).coerceAtMost(70.dp)
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PlaybackCircleButton(
+                contentDescription = "Previous video",
+                enabled = navButtonsEnabled,
+                size = secondarySize,
+                onClick = onPrevious
+            ) {
+                Icon(Icons.Default.SkipPrevious, contentDescription = null, modifier = Modifier.size(25.dp))
+            }
+            PlaybackCircleButton(
+                contentDescription = "Rewind 10 seconds",
+                enabled = controlsEnabled,
+                size = secondarySize,
+                onClick = onRewind10
+            ) {
+                Icon(Icons.Default.Replay10, contentDescription = null, modifier = Modifier.size(25.dp))
+            }
+            PlaybackCircleButton(
+                contentDescription = if (isPlaying) "Pause video" else "Play video",
+                enabled = controlsEnabled,
+                size = primarySize,
+                isPrimary = true,
+                onClick = onPlayPause
+            ) {
+                PlaybackToggleIcon(isPlaying = isPlaying, size = 36.dp)
+            }
+            PlaybackCircleButton(
+                contentDescription = "Forward 10 seconds",
+                enabled = controlsEnabled,
+                size = secondarySize,
+                onClick = onForward10
+            ) {
+                Icon(Icons.Default.Forward10, contentDescription = null, modifier = Modifier.size(25.dp))
+            }
+            PlaybackCircleButton(
+                contentDescription = "Next video",
+                enabled = navButtonsEnabled,
+                size = secondarySize,
+                onClick = onNext
+            ) {
+                Icon(Icons.Default.SkipNext, contentDescription = null, modifier = Modifier.size(25.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaybackToggleIcon(isPlaying: Boolean, size: Dp) {
+    AnimatedContent(
+        targetState = isPlaying,
+        modifier = Modifier.size(size),
+        contentAlignment = Alignment.Center,
+        transitionSpec = {
+            (fadeIn(tween(140)) + scaleIn(tween(190), initialScale = 0.68f))
+                .togetherWith(fadeOut(tween(100)) + scaleOut(tween(130), targetScale = 0.78f))
+                .using(SizeTransform(clip = false))
+        },
+        label = "playPauseIcon"
+    ) { playing ->
+        Icon(
+            imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+            contentDescription = null,
+            tint = AppColors.TextPrimary,
+            modifier = Modifier.fillMaxSize()
         )
     }
 }
 
 @Composable
 private fun PlaybackCircleButton(
-    icon: ImageVector,
     contentDescription: String,
     enabled: Boolean,
     size: Dp,
-    iconSize: Dp,
     isPrimary: Boolean = false,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -939,28 +1113,13 @@ private fun PlaybackCircleButton(
         label = "circlePressScale"
     )
 
-    val bgColor = when {
-        !enabled -> AppColors.DisabledControl
-        isPrimary && isPressed -> AppColors.RedDark
-        isPrimary -> AppColors.RedPrimary
-        isPressed -> AppColors.ButtonPressed
-        else -> AppColors.ButtonBg
-    }
-
     Box(
         modifier = Modifier
             .size(size)
             .scale(scale)
             .alpha(if (enabled) 1f else 0.45f)
-            .clip(CircleShape)
-            .background(bgColor)
-            .then(
-                if (!isPrimary && enabled) {
-                    Modifier.border(0.5.dp, AppColors.BorderSubtle, CircleShape)
-                } else {
-                    Modifier
-                }
-            )
+            .controlSurface(CircleShape, primary = isPrimary, enabled = enabled)
+            .semantics { this.contentDescription = contentDescription }
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -973,12 +1132,7 @@ private fun PlaybackCircleButton(
             },
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = AppColors.TextPrimary,
-            modifier = Modifier.size(iconSize)
-        )
+        content()
     }
 }
 
@@ -994,48 +1148,28 @@ fun PlaybackNavigationButtons(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(AppSpacing.md)
     ) {
-        Button(
+        RemoteActionButton(
             onClick = {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onPrevious()
             },
             enabled = enabled,
-            shape = RoundedCornerShape(AppRadius.pill),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = AppColors.ButtonBg,
-                contentColor = AppColors.TextPrimary,
-                disabledContainerColor = AppColors.DisabledControl,
-                disabledContentColor = AppColors.TextTertiary
-            ),
-            border = BorderStroke(0.5.dp, AppColors.BorderSubtle),
-            modifier = Modifier
-                .weight(1f)
-                .height(48.dp)
+            modifier = Modifier.weight(1f)
         ) {
             Icon(Icons.Default.SkipPrevious, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(6.dp))
-            Text("Previous", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text("Previous", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         }
 
-        Button(
+        RemoteActionButton(
             onClick = {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onNext()
             },
             enabled = enabled,
-            shape = RoundedCornerShape(AppRadius.pill),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = AppColors.ButtonBg,
-                contentColor = AppColors.TextPrimary,
-                disabledContainerColor = AppColors.DisabledControl,
-                disabledContentColor = AppColors.TextTertiary
-            ),
-            border = BorderStroke(0.5.dp, AppColors.BorderSubtle),
-            modifier = Modifier
-                .weight(1f)
-                .height(48.dp)
+            modifier = Modifier.weight(1f)
         ) {
-            Text("Next", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text("Next", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Spacer(modifier = Modifier.width(6.dp))
             Icon(Icons.Default.SkipNext, contentDescription = null, modifier = Modifier.size(18.dp))
         }
@@ -1083,14 +1217,15 @@ fun VideoQualitySelector(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = AppColors.CardPrimary,
+        color = AppColors.BgBlack,
         shape = RoundedCornerShape(AppRadius.card),
-        border = BorderStroke(1.dp, AppColors.BorderSubtle)
+        border = BorderStroke(1.dp, PanelRim)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(AppSpacing.standard)
+                .background(PanelFill)
+                .padding(horizontal = 16.dp, vertical = 15.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1100,69 +1235,58 @@ fun VideoQualitySelector(
                 Text(
                     text = "Video Quality (Resolution)",
                     color = AppColors.TextPrimary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
                 )
                 val activeBadge = mapTechnicalQualityBadge(activeStreamingQuality)
                 if (activeBadge.isNotEmpty() && selectedPreference == "auto") {
                     Text(
                         text = "Playing $activeBadge",
                         color = AppColors.TextSecondary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(start = 8.dp)
                     )
                 }
             }
 
             Spacer(modifier = Modifier.height(AppSpacing.md))
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm)
-            ) {
-                options.forEach { key ->
-                    val label = qualityLabelMap[key] ?: key
-                    val isSelected = selectedPreference == key
-                    val chipBg by animateColorAsState(
-                        targetValue = when {
-                            !enabled -> AppColors.DisabledControl
-                            isSelected -> AppColors.RedPrimary
-                            else -> AppColors.ButtonBg
-                        },
-                        animationSpec = tween(150),
-                        label = "qualityChipBg"
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .height(40.dp)
-                            .clip(RoundedCornerShape(AppRadius.chip))
-                            .background(chipBg)
-                            .then(
-                                if (!isSelected && enabled) {
-                                    Modifier.border(0.5.dp, AppColors.BorderSubtle, RoundedCornerShape(AppRadius.chip))
-                                } else {
-                                    Modifier
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val gap = 8.dp
+                val minimumRowWidth = maxWidth
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .widthIn(min = minimumRowWidth),
+                    horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally)
+                ) {
+                    options.forEach { key ->
+                        val label = qualityLabelMap[key] ?: key
+                        val isSelected = selectedPreference == key
+                        val shape = RoundedCornerShape(AppRadius.chip)
+                        Box(
+                            modifier = Modifier
+                                .widthIn(min = 54.dp)
+                                .heightIn(min = 44.dp)
+                                .controlSurface(shape, primary = isSelected, enabled = enabled)
+                                .semantics { selected = isSelected }
+                                .clickable(enabled = enabled, role = Role.Button) {
+                                    onSelectQuality(key, label)
                                 }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (enabled) AppColors.TextPrimary else AppColors.TextTertiary,
+                                fontSize = 12.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1
                             )
-                            .clickable(
-                                enabled = enabled,
-                                role = Role.Button
-                            ) {
-                                onSelectQuality(key, label)
-                            }
-                            .padding(horizontal = 14.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = label,
-                            color = if (enabled) AppColors.TextPrimary else AppColors.TextTertiary,
-                            fontSize = 13.sp,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                            maxLines = 1
-                        )
+                        }
                     }
                 }
             }
@@ -1189,61 +1313,85 @@ fun BottomNavigationBar(
         )
     }
 
-    Surface(
+    Box(
         modifier = modifier.fillMaxWidth(),
-        color = AppColors.CardPrimary,
-        shape = RoundedCornerShape(topStart = AppRadius.bottomBar, topEnd = AppRadius.bottomBar),
-        border = BorderStroke(1.dp, AppColors.BorderSubtle)
+        contentAlignment = Alignment.Center
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = AppSpacing.standard, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        Surface(
+            modifier = Modifier.widthIn(max = RemoteContentWidth).fillMaxWidth(),
+            color = Color(0xFF060606),
+            shape = RoundedCornerShape(topStart = AppRadius.bottomBar, topEnd = AppRadius.bottomBar),
+            border = BorderStroke(1.dp, AppColors.BorderSubtle)
         ) {
-            items.forEach { (index, label, icon) ->
-                val isSelected = currentTab == index
-                val bgColor by animateColorAsState(
-                    targetValue = if (isSelected) AppColors.RedPrimary else Color.Transparent,
-                    animationSpec = tween(150),
-                    label = "navBg"
-                )
-                val contentColor by animateColorAsState(
-                    targetValue = if (isSelected) AppColors.TextPrimary else AppColors.TextSecondary,
-                    animationSpec = tween(150),
-                    label = "navContent"
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 11.dp)
+            ) {
+                val gap = 4.dp
+                val slotWidth = (maxWidth - gap * (items.size - 1)) / items.size
+                val indicatorWidth = slotWidth.coerceAtMost(76.dp)
+                val selectedPosition by animateFloatAsState(
+                    targetValue = currentTab.toFloat(),
+                    animationSpec = spring(dampingRatio = 0.63f, stiffness = 410f),
+                    label = "selectedTabPosition"
                 )
 
-                Column(
+                Box(
                     modifier = Modifier
-                        .width(74.dp)
-                        .height(58.dp)
-                        .clip(RoundedCornerShape(AppRadius.navPill))
-                        .background(bgColor)
-                        .semantics {
-                            selected = isSelected
-                            contentDescription = label
-                        }
-                        .clickable(role = Role.Tab) { onSelectTab(index) },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
+                        .align(Alignment.CenterStart)
+                        .offset(x = (slotWidth + gap) * selectedPosition + (slotWidth - indicatorWidth) / 2)
+                        .width(indicatorWidth)
+                        .height(55.dp)
+                        .controlSurface(RoundedCornerShape(AppRadius.navPill), primary = true)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(gap),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = contentColor,
-                        modifier = Modifier.size(23.dp)
-                    )
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Text(
-                        text = label,
-                        color = contentColor,
-                        fontSize = 12.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1
-                    )
+                    items.forEach { (index, label, icon) ->
+                        val isSelected = currentTab == index
+                        val contentColor by animateColorAsState(
+                            targetValue = if (isSelected) AppColors.TextPrimary else AppColors.TextSecondary,
+                            animationSpec = tween(150),
+                            label = "navContent"
+                        )
+
+                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                            Column(
+                                modifier = Modifier
+                                    .widthIn(max = 76.dp)
+                                    .fillMaxWidth()
+                                    .heightIn(min = 55.dp)
+                                    .clip(RoundedCornerShape(AppRadius.navPill))
+                                    .semantics {
+                                        selected = isSelected
+                                        contentDescription = label
+                                    }
+                                    .clickable(role = Role.Tab) { onSelectTab(index) }
+                                    .padding(horizontal = 2.dp, vertical = 5.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = contentColor,
+                                    modifier = Modifier.size(25.dp)
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = label,
+                                    color = if (isSelected) contentColor else AppColors.TextPrimary,
+                                    fontSize = 12.sp,
+                                    lineHeight = 15.sp,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1252,6 +1400,7 @@ fun BottomNavigationBar(
 
 fun mapTechnicalQualityBadge(rawQuality: String): String {
     return when (rawQuality) {
+        "hd4320" -> "4320p"
         "hd2160" -> "2160p"
         "hd1440" -> "1440p"
         "hd1080" -> "1080p"

@@ -1,0 +1,31 @@
+package com.example.youtubeauto.data
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class RemotePageAddressTest {
+    @Test
+    fun recognizesVideoAfterYouTubeRewritesTheSharedLink() {
+        assertTrue(matchesRemotePage(
+            "https://youtu.be/abc123?t=42",
+            "https://m.youtube.com/watch?v=abc123"
+        ))
+    }
+
+    @Test
+    fun recognizesSearchAfterTheMobileHostChanges() {
+        assertTrue(matchesRemotePage(
+            "https://m.youtube.com/results?search_query=car+review",
+            "https://www.youtube.com/results?search_query=car+review"
+        ))
+    }
+
+    @Test
+    fun rejectsUnrelatedPagesAndDifferentVideos() {
+        val requested = "https://youtu.be/abc123"
+        assertFalse(matchesRemotePage(requested, "https://www.youtube.com/watch?v=another"))
+        assertFalse(matchesRemotePage(requested, "https://consent.youtube.com/"))
+        assertFalse(matchesRemotePage(requested, "https://example.com/watch?v=abc123"))
+    }
+}

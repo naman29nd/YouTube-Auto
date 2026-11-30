@@ -5,15 +5,15 @@ import androidx.compose.ui.unit.dp
 
 object AppColors {
     val BgBlack = Color(0xFF000000)
-    val CardPrimary = Color(0xFF0A0A0A)
+    val CardPrimary = Color(0xFF080808)
     val SurfaceSecondary = Color(0xFF121212)
     val ButtonBg = Color(0xFF202020)
     val ButtonPressed = Color(0xFF303030)
     val DisabledControl = Color(0xFF1A1A1A)
 
     val RedPrimary = Color(0xFFFF0000)
-    val RedHighlight = Color(0xFFFF2424)
-    val RedDark = Color(0xFFD50000)
+    val RedHighlight = Color(0xFFFF1818)
+    val RedDark = Color(0xFFCD0000)
 
     val TextPrimary = Color(0xFFFFFFFF)
     val TextSecondary = Color(0xFFA6A6A6)
@@ -38,9 +38,9 @@ object AppSpacing {
 
 object AppRadius {
     val chip = 10.dp
-    val statusCard = 14.dp
+    val statusCard = 13.dp
     val navPill = 16.dp
-    val card = 18.dp
+    val card = 17.dp
     val bottomBar = 22.dp
     val pill = 24.dp
 }
