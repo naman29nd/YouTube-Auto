@@ -35,4 +35,12 @@ class SharedPrefManager(context: Context) {
     var allowPlaybackWhileDriving: Boolean
         get() = prefs.getBoolean("allow_playback_while_driving", false)
         set(value) = prefs.edit().putBoolean("allow_playback_while_driving", value).apply()
+
+    var hasAcceptedTerms: Boolean
+        get() = prefs.getBoolean("has_accepted_terms", false)
+        set(value) = prefs.edit().putBoolean("has_accepted_terms", value).apply()
+
+    var termsAcceptedTimestamp: Long
+        get() = prefs.getLong("terms_accepted_timestamp", 0L)
+        set(value) = prefs.edit().putLong("terms_accepted_timestamp", value).apply()
 }

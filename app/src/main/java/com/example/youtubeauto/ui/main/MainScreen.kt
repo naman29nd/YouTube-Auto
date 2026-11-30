@@ -86,12 +86,38 @@ fun MainScreen(
 
     val triggerLogin = MainActivity.triggerLoginFlow.value
     var showAuthSheet by remember { mutableStateOf(false) }
+    var hasAcceptedTerms by remember { mutableStateOf(sharedPrefManager.hasAcceptedTerms) }
+    var showFullTermsDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(triggerLogin) {
         if (triggerLogin) {
             showAuthSheet = true
             MainActivity.triggerLoginFlow.value = false // Reset trigger
         }
+    }
+
+    if (!hasAcceptedTerms && !showFullTermsDialog) {
+        FirstLaunchConsentDialog(
+            onReadTermsClick = { showFullTermsDialog = true },
+            onConfirmClick = {
+                sharedPrefManager.hasAcceptedTerms = true
+                sharedPrefManager.termsAcceptedTimestamp = System.currentTimeMillis()
+                hasAcceptedTerms = true
+            }
+        )
+    }
+
+    if (showFullTermsDialog) {
+        FullTermsAndConditionsDialog(
+            alreadyAccepted = hasAcceptedTerms,
+            onDismiss = { showFullTermsDialog = false },
+            onConfirmAndAccept = {
+                sharedPrefManager.hasAcceptedTerms = true
+                sharedPrefManager.termsAcceptedTimestamp = System.currentTimeMillis()
+                hasAcceptedTerms = true
+                showFullTermsDialog = false
+            }
+        )
     }
 
     Scaffold(
@@ -305,7 +331,8 @@ fun MainScreen(
                                 }
                             }
                         }
-                    }
+                    },
+                    onOpenTerms = { showFullTermsDialog = true }
                 )
             }
         }
@@ -981,7 +1008,8 @@ fun SettingsTab(
     context: Context,
     updateUiState: UpdateUiState,
     onCheckUpdate: () -> Unit,
-    onDownloadOrInstall: (UpdateCheckResult.UpdateAvailable) -> Unit
+    onDownloadOrInstall: (UpdateCheckResult.UpdateAvailable) -> Unit,
+    onOpenTerms: () -> Unit
 ) {
     val scrollState = rememberScrollState()
 
@@ -1371,6 +1399,25 @@ fun SettingsTab(
                                 }
                             }
                         }
+                    )
+                }
+
+                HorizontalDivider(color = BorderColor, modifier = Modifier.padding(vertical = 12.dp))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenTerms() }
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Terms & Conditions", color = SecondaryText, fontSize = 14.sp)
+                    Text(
+                        text = if (sharedPrefManager.hasAcceptedTerms) "View (Accepted)" else "View Terms",
+                        color = YouTubeRed,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
 
