@@ -194,6 +194,9 @@ class CustomCarAppScreen(carContext: CarContext) : Screen(carContext) {
 
         // Initialize MediaSession for Kia steering wheel and instrument cluster sync
         setupMediaSession()
+        com.example.youtubeauto.data.PlaybackSyncManager.updateConnectionState(
+            com.example.youtubeauto.data.RemoteConnectionState.CONNECTING
+        )
     }
 
     private fun handlePlaybackUpdate(
@@ -440,6 +443,9 @@ class CustomCarAppScreen(carContext: CarContext) : Screen(carContext) {
                             virtualDisplay?.resize(surfaceWidth, surfaceHeight, surfaceDpi)
                             virtualDisplay?.setSurface(surface)
                             presentation?.show()
+                            com.example.youtubeauto.data.PlaybackSyncManager.updateConnectionState(
+                                com.example.youtubeauto.data.RemoteConnectionState.CONNECTED
+                            )
                             if (wasPlayingBeforeSurfaceDestroyed) {
                                 mainHandler.postDelayed({
                                     presentation?.play()
@@ -497,6 +503,9 @@ class CustomCarAppScreen(carContext: CarContext) : Screen(carContext) {
                             }
                         )
                         presentation?.show()
+                        com.example.youtubeauto.data.PlaybackSyncManager.updateConnectionState(
+                            com.example.youtubeauto.data.RemoteConnectionState.CONNECTED
+                        )
 
                         val hasGmsSpeed = carContext.checkSelfPermission("com.google.android.gms.permission.CAR_SPEED") == android.content.pm.PackageManager.PERMISSION_GRANTED
                         val hasAndroidSpeed = carContext.checkSelfPermission("android.car.permission.CAR_SPEED") == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -616,6 +625,8 @@ class CustomCarAppScreen(carContext: CarContext) : Screen(carContext) {
     private fun cleanupPresentation() {
         try {
             unregisterSpeedListener()
+            com.example.youtubeauto.data.PlaybackSyncManager.onCommandTriggered = null
+            com.example.youtubeauto.data.PlaybackSyncManager.resetOnDisconnect()
             mediaSession?.isActive = false
             mediaSession?.release()
             mediaSession = null
@@ -895,6 +906,12 @@ class CarPresentation(
             var channel = "";
             var channelEl = document.querySelector('.slim-owner-icon-and-title .name, .ytm-slim-owner-renderer-title, .ytm-channel-name');
             if (channelEl) { channel = channelEl.innerText; }
+            var avatarEl = document.querySelector('ytm-slim-owner-renderer img, .slim-owner-icon-and-title img, .ytm-channel-thumbnail-renderer img, a.slim-owner-profile-link img');
+            var channelAvatarUrl = (avatarEl && avatarEl.src && avatarEl.src.indexOf('http') === 0) ? avatarEl.src : "";
+            var metaEl = document.querySelector('.slim-video-metadata-subtitle, ytm-slim-video-information-renderer .secondary-text, .ytm-slim-video-metadata-subtitle');
+            var videoSubtitle = metaEl ? metaEl.innerText.replace(/\s+/g, ' ').trim() : "";
+            var rawDur = video.duration;
+            var isLive = !isFinite(rawDur) || rawDur <= 0;
             
             var qualityLevels = [];
             var currentQuality = "";
@@ -912,10 +929,13 @@ class CarPresentation(
                 "url": window.location.href,
                 "title": title || "",
                 "channel": channel || "",
+                "channelAvatarUrl": channelAvatarUrl || "",
+                "videoSubtitle": videoSubtitle || "",
                 "currentTime": Math.round((video.currentTime || 0) * 10) / 10,
-                "duration": Math.round((video.duration || 0) * 10) / 10,
+                "duration": isFinite(rawDur) ? (Math.round((rawDur || 0) * 10) / 10) : 0,
                 "isPlaying": !video.paused,
                 "isBuffering": video.seeking || (video.readyState < 3),
+                "isLive": isLive,
                 "playbackSpeed": video.playbackRate || 1.0,
                 "videoId": videoId,
                 "qualityLevels": qualityLevels || [],
@@ -1386,6 +1406,9 @@ class CarPresentation(
                 val isBuffering = json.optBoolean("isBuffering", false)
                 val playbackSpeed = json.optDouble("playbackSpeed", 1.0)
                 val channel = json.optString("channel", "")
+                val channelAvatarUrl = json.optString("channelAvatarUrl", "")
+                val videoSubtitle = json.optString("videoSubtitle", "")
+                val isLive = json.optBoolean("isLive", false)
                 val currentQuality = json.optString("currentQuality", "")
                 val pageUrl = json.optString("url", "")
 
@@ -1415,10 +1438,13 @@ class CarPresentation(
                     com.example.youtubeauto.data.PlaybackSyncManager.updateState(
                         title = title,
                         channel = channel,
+                        channelAvatarUrl = channelAvatarUrl,
+                        videoSubtitle = videoSubtitle,
                         currentTime = currentTime,
                         duration = duration,
                         isPlaying = isPlaying,
                         isBuffering = isBuffering,
+                        isLive = isLive,
                         playbackSpeed = playbackSpeed,
                         videoId = videoId,
                         qualityLevels = qLevels,

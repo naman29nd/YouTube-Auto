@@ -28,6 +28,8 @@ import androidx.compose.ui.unit.sp
 import com.example.youtubeauto.data.AppUpdateManager
 import com.example.youtubeauto.data.SharedPrefManager
 import com.example.youtubeauto.data.UpdateCheckResult
+import com.example.youtubeauto.theme.AppColors
+import com.example.youtubeauto.theme.AppRadius
 
 @Composable
 fun SettingsMenuRow(
@@ -35,7 +37,7 @@ fun SettingsMenuRow(
     title: String,
     subtitle: String,
     onClick: () -> Unit,
-    accentColor: Color = YouTubeRed
+    accentColor: Color = AppColors.TextPrimary
 ) {
     Row(
         modifier = Modifier
@@ -46,9 +48,9 @@ fun SettingsMenuRow(
     ) {
         Box(
             modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(accentColor.copy(alpha = 0.14f)),
+                .size(40.dp)
+                .clip(RoundedCornerShape(AppRadius.chip))
+                .background(AppColors.ButtonBg),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -197,22 +199,23 @@ fun AppUpdatesScreen(
                         .height(46.dp),
                     shape = RoundedCornerShape(23.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF272727),
-                        contentColor = PrimaryText
-                    )
+                        containerColor = AppColors.ButtonBg,
+                        contentColor = AppColors.TextPrimary
+                    ),
+                    border = BorderStroke(0.5.dp, AppColors.BorderSubtle)
                 ) {
                     if (updateUiState.isChecking) {
                         CircularProgressIndicator(
-                            color = YouTubeRed,
+                            color = AppColors.RedPrimary,
                             modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("CHECKING FOR UPDATES...", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("Checking for updates…", fontWeight = FontWeight.Medium, fontSize = 14.sp)
                     } else {
                         Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("CHECK APP UPDATE", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("Check for updates", fontWeight = FontWeight.Medium, fontSize = 14.sp)
                     }
                 }
 
@@ -398,10 +401,10 @@ fun AppUpdatesScreen(
                                 Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = if (cachedApk != null && cachedApk.exists()) "INSTALL DOWNLOADED APK" else "DOWNLOAD & UPDATE",
-                                    fontWeight = FontWeight.Bold,
+                                    text = if (cachedApk != null && cachedApk.exists()) "Install downloaded APK" else "Download & update",
+                                    fontWeight = FontWeight.Medium,
                                     color = Color.White,
-                                    fontSize = 13.sp
+                                    fontSize = 15.sp
                                 )
                             }
                         }
@@ -751,12 +754,15 @@ fun DeveloperOptionsScreen(
                         sendUrlToCar(sharedPrefManager, "https://m.youtube.com")
                         Toast.makeText(context, "Car screen reset to YouTube Home.", Toast.LENGTH_SHORT).show()
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = YouTubeRed),
-                    border = BorderStroke(1.dp, BorderColor)
+                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                    shape = RoundedCornerShape(AppRadius.pill),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = AppColors.ButtonBg,
+                        contentColor = AppColors.TextPrimary
+                    ),
+                    border = BorderStroke(0.5.dp, AppColors.BorderSubtle)
                 ) {
-                    Text("RESET CAR SCREEN TO HOME", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text("Reset car screen to Home", fontWeight = FontWeight.Medium, fontSize = 14.sp)
                 }
             }
         }
