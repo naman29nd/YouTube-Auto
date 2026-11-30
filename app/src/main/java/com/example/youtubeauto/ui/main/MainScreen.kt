@@ -1073,8 +1073,8 @@ fun SettingsTab(
                             color = PrimaryText
                         )
                         Text(
-                            text = "Installed: v$installedVersionName (GitHub: naman29nd/YouTube-Auto)",
-                            fontSize = 11.sp,
+                            text = "Current version: v$installedVersionName",
+                            fontSize = 12.sp,
                             color = SecondaryText
                         )
                     }
@@ -1149,48 +1149,121 @@ fun SettingsTab(
                     }
 
                     is UpdateCheckResult.UpdateAvailable -> {
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
                         HorizontalDivider(color = BorderColor)
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(14.dp))
 
                         val sizeLabel = AppUpdateManager.formatBytes(result.fileSizeBytes)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                color = YouTubeRed.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(50),
+                                border = BorderStroke(0.5.dp, YouTubeRed.copy(alpha = 0.5f))
+                            ) {
+                                Text(
+                                    text = "UPDATE AVAILABLE",
+                                    color = YouTubeRed,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                            if (sizeLabel.isNotEmpty()) {
+                                Surface(
+                                    color = Color(0xFF1A1A1A),
+                                    shape = RoundedCornerShape(50),
+                                    border = BorderStroke(0.5.dp, BorderColor)
+                                ) {
+                                    Text(
+                                        text = sizeLabel,
+                                        color = SecondaryText,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
                         Text(
-                            text = "New Update: ${result.releaseTitle}" + if (sizeLabel.isNotEmpty()) " ($sizeLabel)" else "",
-                            color = Color(0xFF4CAF50),
-                            fontSize = 14.sp,
+                            text = result.releaseTitle,
+                            color = PrimaryText,
+                            fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Latest tag: ${result.latestVersion}  •  Current: v${result.currentVersion}",
-                            color = SecondaryText,
-                            fontSize = 11.sp,
-                            modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
+                            text = "v${result.currentVersion}  →  ${result.latestVersion}",
+                            color = Color(0xFF4CAF50),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 2.dp, bottom = 14.dp)
                         )
 
-                        Text(
-                            text = "Changelog",
-                            color = PrimaryText,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(bottom = 4.dp)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF121212))
-                                .border(0.5.dp, BorderColor, RoundedCornerShape(10.dp))
-                                .padding(12.dp)
-                        ) {
-                            Text(
-                                text = result.changelog,
-                                color = SecondaryText,
-                                fontSize = 12.sp,
-                                lineHeight = 17.sp
-                            )
+                        val changelogItems = remember(result.changelog) {
+                            AppUpdateManager.parseChangelogEntries(result.changelog)
                         }
 
-                        Spacer(modifier = Modifier.height(14.dp))
+                        if (changelogItems.isNotEmpty()) {
+                            Text(
+                                text = "What's New",
+                                color = PrimaryText,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(bottom = 8.dp)
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0xFF101010))
+                                    .border(0.5.dp, BorderColor, RoundedCornerShape(14.dp))
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                changelogItems.forEach { item ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .padding(top = 6.dp)
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(YouTubeRed)
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            if (item.title.isNotEmpty()) {
+                                                Text(
+                                                    text = item.title,
+                                                    color = PrimaryText,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                            if (item.description.isNotEmpty()) {
+                                                Text(
+                                                    text = item.description,
+                                                    color = SecondaryText,
+                                                    fontSize = 12.sp,
+                                                    lineHeight = 17.sp,
+                                                    modifier = Modifier.padding(top = if (item.title.isNotEmpty()) 2.dp else 0.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(16.dp))
 
                         if (updateUiState.isDownloading) {
                             LinearProgressIndicator(

@@ -44,6 +44,11 @@ sealed interface InstallResult {
     data class Error(val message: String) : InstallResult
 }
 
+data class ChangelogEntry(
+    val title: String,
+    val description: String
+)
+
 object AppUpdateManager {
     private const val GITHUB_LATEST_RELEASE_API =
         "https://api.github.com/repos/naman29nd/YouTube-Auto/releases/latest"
@@ -341,5 +346,47 @@ object AppUpdateManager {
         if (bytes <= 0L) return ""
         val mb = bytes / (1024.0 * 1024.0)
         return String.format(java.util.Locale.US, "%.1f MB", mb)
+    }
+
+    /**
+     * Converts raw GitHub Markdown release notes into clean, readable items without raw symbols.
+     */
+    fun parseChangelogEntries(rawMarkdown: String): List<ChangelogEntry> {
+        val linkRegex = Regex("\\[([^\\]]+)]\\([^)]+\\)")
+        val bulletPrefixRegex = Regex("^([-*•]|\\d+\\.)\\s+")
+        val boldColonRegex = Regex("^\\*\\*([^*]+?):\\*\\*\\s*(.*)$")
+        val plainColonRegex = Regex("^([^:]{2,40}):\\s+(.+)$")
+
+        return rawMarkdown.lines().mapNotNull { rawLine ->
+            var line = rawLine.trim()
+            if (line.isEmpty() || line.startsWith("#") || line.startsWith("---")) {
+                return@mapNotNull null
+            }
+
+            line = line.removePrefix(">").trim()
+            line = bulletPrefixRegex.replace(line, "").trim()
+            line = linkRegex.replace(line, "$1")
+            line = line.replace("`", "")
+
+            if (line.isEmpty()) return@mapNotNull null
+
+            val boldMatch = boldColonRegex.matchEntire(line)
+            if (boldMatch != null) {
+                val title = boldMatch.groupValues[1].trim().trimEnd(':')
+                val desc = boldMatch.groupValues[2].replace("**", "").trim()
+                return@mapNotNull ChangelogEntry(title = title, description = desc)
+            }
+
+            val clean = line.replace("**", "").trim()
+            val colonMatch = plainColonRegex.matchEntire(clean)
+            if (colonMatch != null) {
+                ChangelogEntry(
+                    title = colonMatch.groupValues[1].trim(),
+                    description = colonMatch.groupValues[2].trim()
+                )
+            } else {
+                ChangelogEntry(title = "", description = clean)
+            }
+        }
     }
 }
