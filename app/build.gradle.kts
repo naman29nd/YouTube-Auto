@@ -20,8 +20,8 @@ android {
         applicationId = "com.example.youtubeauto"
         minSdk = 24
         targetSdk = 36
-        versionCode = 15
-        versionName = "1.7"
+        versionCode = 16
+        versionName = "1.8"
     }
 
     signingConfigs {
@@ -48,7 +48,7 @@ android {
     }
     buildFeatures {
       compose = true
-      aidl = false
+      aidl = true
       buildConfig = false
       shaders = false
     }
@@ -105,6 +105,9 @@ dependencies {
 
   // AndroidX Car App
   implementation(libs.androidx.car.app)
+  // Shizuku for Play Store-source installs & updates across all Android devices
+  implementation(libs.shizuku.api)
+  implementation(libs.shizuku.provider)
   implementation("androidx.webkit:webkit:1.11.0")
   implementation("androidx.compose.material:material-icons-core")
   implementation("androidx.compose.material:material-icons-extended")

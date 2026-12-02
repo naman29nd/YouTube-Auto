@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Required for the in-app GitHub self-updater -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Allows prompting user once to exempt YT Auto from OEM battery killing -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     
     <!-- Android Auto custom surface and template rendering permissions -->
     <uses-permission android:name="androidx.car.app.ACCESS_SURFACE" />
@@ -15,6 +17,13 @@
     <!-- Permissions to read car hardware sensors (speed) for driving safety checks -->
     <uses-permission android:name="android.car.permission.CAR_SPEED" />
     <uses-permission android:name="com.google.android.gms.permission.CAR_SPEED" />
+
+    <!-- Package visibility on Android 11+ for Android Auto, Shizuku, and Play Store -->
+    <queries>
+        <package android:name="com.google.android.projection.gearhead" />
+        <package android:name="moe.shizuku.privileged.api" />
+        <package android:name="com.android.vending" />
+    </queries>
 
     <application
         android:allowBackup="true"
@@ -71,6 +80,14 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
             
     </application>
 

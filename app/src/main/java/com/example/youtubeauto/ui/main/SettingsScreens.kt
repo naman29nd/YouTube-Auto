@@ -27,6 +27,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.youtubeauto.data.AppUpdateManager
 import com.example.youtubeauto.data.SharedPrefManager
+import com.example.youtubeauto.data.ShizukuInstaller
+import com.example.youtubeauto.data.ShizukuStatus
 import com.example.youtubeauto.data.UpdateCheckResult
 import com.example.youtubeauto.theme.AppColors
 import com.example.youtubeauto.theme.AppRadius
@@ -192,7 +194,7 @@ fun AppUpdatesScreen(
 
                 Button(
                     onClick = onCheckUpdate,
-                    enabled = !updateUiState.isChecking && !updateUiState.isDownloading,
+                    enabled = !updateUiState.isChecking && !updateUiState.isDownloading && !updateUiState.isInstalling,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(46.dp),
@@ -387,6 +389,27 @@ fun AppUpdatesScreen(
                                 color = SecondaryText,
                                 fontSize = 12.sp
                             )
+                        } else if (updateUiState.isInstalling) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    color = YouTubeRed,
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = "Installing update via Shizuku…",
+                                    color = PrimaryText,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
                         } else {
                             val cachedApk = updateUiState.downloadedApkFile
                             Button(
@@ -406,12 +429,22 @@ fun AppUpdatesScreen(
                                     fontSize = 15.sp
                                 )
                             }
+                            val shizukuUpdateReady = ShizukuInstaller.getStatus(context) == ShizukuStatus.READY
+                            if (shizukuUpdateReady) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = "Shizuku active — updates automatically keep Android Auto visibility.",
+                                    color = Color(0xFF4CAF50),
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp
+                                )
+                            }
                         }
 
                         if (updateUiState.savedToDownloadsNote) {
                             Spacer(modifier = Modifier.height(10.dp))
                             Text(
-                                text = "Also saved to Downloads/YT Auto. If Android Auto hides the app after updating directly, open King Installer and install the saved APK from there.",
+                                text = "Also saved to Downloads/YT Auto. If Android Auto hides the app after a standard update, open the Setup tab to re-activate via Shizuku.",
                                 color = SecondaryText,
                                 fontSize = 11.sp,
                                 lineHeight = 15.sp

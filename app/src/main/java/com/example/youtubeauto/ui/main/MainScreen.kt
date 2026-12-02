@@ -1,15 +1,10 @@
 package com.example.youtubeauto.ui.main
 
 import android.content.Context
-import android.content.Intent
-import android.provider.Settings
 import android.widget.Toast
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import kotlinx.coroutines.launch
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,7 +24,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -76,6 +70,7 @@ data class UpdateUiState(
     val checkResult: UpdateCheckResult? = null,
     val isDownloading: Boolean = false,
     val downloadProgress: Int = 0,
+    val isInstalling: Boolean = false,
     val downloadedApkFile: File? = null,
     val savedToDownloadsNote: Boolean = false,
     val errorMessage: String? = null
@@ -627,84 +622,6 @@ private fun RemoteDeliveryCard(connectionState: RemoteConnectionState, delivery:
 }
 
 @Composable
-fun SetupTab(context: Context) {
-    val scrollState = rememberScrollState()
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(start = 12.dp, end = 12.dp, bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(AppSpacing.md)
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)) {
-            Text(
-                text = "Car connection guide",
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                color = AppColors.TextPrimary
-            )
-            Text(
-                text = "Follow these steps once so YT Auto shows up on your Android Auto screen.",
-                fontSize = 13.sp,
-                color = AppColors.TextSecondary,
-                modifier = Modifier.padding(top = 4.dp)
-            )
-        }
-
-        InstructionStepCard(
-            number = 1,
-            title = "Unlock Android Auto developer settings",
-            description = "Open Settings on your phone, search for Android Auto, scroll to the bottom, and tap Version 10 times until Developer settings unlocks."
-        )
-
-        InstructionStepCard(
-            number = 2,
-            title = "Enable Unknown sources & Developer mode",
-            description = "Tap the three dots in the top-right corner of Android Auto settings → Developer settings. Set Application mode to Developer and turn on Unknown sources."
-        )
-
-        InstructionStepCard(
-            number = 3,
-            title = "Install with King Installer or USB",
-            description = "Modern Android Auto hides browser-installed apps. Install the downloaded APK using King Installer on your phone (or via adb over USB) so it appears in your car."
-        )
-
-        InstructionStepCard(
-            number = 4,
-            title = "Allow background activity",
-            description = "On Samsung phones, make sure YT Auto is removed from Deep sleeping apps (Settings → Battery → Background usage limits) so Android Auto can detect it."
-        )
-
-        Spacer(modifier = Modifier.height(AppSpacing.xs))
-
-        RemoteActionButton(
-            onClick = {
-                try {
-                    val aaIntent = context.packageManager
-                        .getLaunchIntentForPackage("com.google.android.projection.gearhead")
-                    if (aaIntent != null) {
-                        context.startActivity(aaIntent)
-                    } else {
-                        context.startActivity(Intent(Settings.ACTION_SETTINGS))
-                    }
-                } catch (_: Exception) {
-                    Toast.makeText(context, "Open Phone Settings → Android Auto", Toast.LENGTH_SHORT).show()
-                }
-            },
-            modifier = Modifier.fillMaxWidth(),
-            primary = true
-        ) {
-            Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(AppSpacing.sm))
-            Text("Open Android Auto settings", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-        }
-
-        Spacer(modifier = Modifier.height(AppSpacing.xs))
-    }
-}
-
-@Composable
 fun SettingsTab(
     context: Context,
     developerModeEnabled: Boolean,
@@ -772,83 +689,6 @@ fun SettingsTab(
                         onClick = { onNavigate(DeveloperOptionsRoute) }
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-fun InstructionStepCard(
-    number: Int,
-    title: String,
-    description: String
-) {
-    var isExpanded by remember { mutableStateOf(number == 1) }
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (isExpanded) 180f else 0f,
-        animationSpec = tween(180),
-        label = "setupStepChevron"
-    )
-
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateContentSize(animationSpec = tween(200)),
-        color = AppColors.BgBlack,
-        shape = RoundedCornerShape(AppRadius.card),
-        border = BorderStroke(1.dp, PanelRim)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(PanelFill)
-                .clickable { isExpanded = !isExpanded }
-                .padding(AppSpacing.standard)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .controlSurface(CircleShape, primary = isExpanded),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = number.toString(),
-                        color = AppColors.TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(AppSpacing.md))
-
-                Text(
-                    text = title,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = AppColors.TextPrimary,
-                    modifier = Modifier.weight(1f)
-                )
-
-                Icon(
-                    imageVector = Icons.Default.KeyboardArrowDown,
-                    contentDescription = if (isExpanded) "Collapse" else "Expand",
-                    tint = AppColors.TextSecondary,
-                    modifier = Modifier.rotate(chevronRotation)
-                )
-            }
-
-            if (isExpanded) {
-                Text(
-                    text = description,
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
-                    color = AppColors.TextSecondary,
-                    modifier = Modifier.padding(top = 10.dp, start = 40.dp)
-                )
             }
         }
     }

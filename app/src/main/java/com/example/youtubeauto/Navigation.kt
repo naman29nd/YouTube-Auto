@@ -23,8 +23,58 @@ fun MainNavigation() {
     val coroutineScope = rememberCoroutineScope()
     var updateUiState by remember { mutableStateOf(UpdateUiState()) }
 
+    val launchStandardInstaller: (java.io.File) -> Unit = { apkFile ->
+        when (val installRes = AppUpdateManager.installApk(context, apkFile)) {
+            InstallResult.NeedsInstallPermission -> {
+                Toast.makeText(
+                    context,
+                    "Allow 'Install unknown apps' for YT Auto, then tap Install again.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+            InstallResult.LaunchedInstaller -> Unit
+            is InstallResult.Error -> {
+                updateUiState = updateUiState.copy(errorMessage = installRes.message)
+            }
+        }
+    }
+
+    val installUpdateApk: (java.io.File) -> Unit = { apkFile ->
+        if (ShizukuInstaller.getStatus(context) == ShizukuStatus.READY) {
+            updateUiState = updateUiState.copy(isInstalling = true, errorMessage = null)
+            Toast.makeText(
+                context,
+                "Installing via Shizuku with Google Play compatibility…",
+                Toast.LENGTH_SHORT
+            ).show()
+            coroutineScope.launch {
+                when (val shizukuRes = ShizukuInstaller.installApkWithPlayStoreSource(context, apkFile)) {
+                    ShizukuInstallResult.Success -> {
+                        updateUiState = updateUiState.copy(isInstalling = false)
+                        Toast.makeText(context, "Update installed with Play Store source!", Toast.LENGTH_LONG).show()
+                    }
+                    ShizukuInstallResult.NotReady, ShizukuInstallResult.PermissionRequired -> {
+                        updateUiState = updateUiState.copy(isInstalling = false)
+                        launchStandardInstaller(apkFile)
+                    }
+                    is ShizukuInstallResult.Error -> {
+                        updateUiState = updateUiState.copy(isInstalling = false)
+                        Toast.makeText(
+                            context,
+                            "Shizuku install fallback (${shizukuRes.message})",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        launchStandardInstaller(apkFile)
+                    }
+                }
+            }
+        } else {
+            launchStandardInstaller(apkFile)
+        }
+    }
+
     val handleCheckUpdate: () -> Unit = {
-        if (!updateUiState.isChecking && !updateUiState.isDownloading) {
+        if (!updateUiState.isChecking && !updateUiState.isDownloading && !updateUiState.isInstalling) {
             updateUiState = updateUiState.copy(
                 isChecking = true,
                 errorMessage = null,
@@ -43,21 +93,11 @@ fun MainNavigation() {
 
     val handleDownloadOrInstall: (UpdateCheckResult.UpdateAvailable) -> Unit = { available ->
         val cachedApk = updateUiState.downloadedApkFile
-        if (cachedApk != null && cachedApk.exists()) {
+        if (updateUiState.isInstalling) {
+            // Installation already in flight.
+        } else if (cachedApk != null && cachedApk.exists()) {
             updateUiState = updateUiState.copy(errorMessage = null)
-            when (val installRes = AppUpdateManager.installApk(context, cachedApk)) {
-                InstallResult.NeedsInstallPermission -> {
-                    Toast.makeText(
-                        context,
-                        "Allow 'Install unknown apps' for YT Auto, then tap Install again.",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-                InstallResult.LaunchedInstaller -> Unit
-                is InstallResult.Error -> {
-                    updateUiState = updateUiState.copy(errorMessage = installRes.message)
-                }
-            }
+            installUpdateApk(cachedApk)
         } else if (!updateUiState.isDownloading) {
             updateUiState = updateUiState.copy(
                 isDownloading = true,
@@ -79,19 +119,7 @@ fun MainNavigation() {
                             downloadedApkFile = dl.apkFile,
                             savedToDownloadsNote = dl.savedToDownloads
                         )
-                        when (val installRes = AppUpdateManager.installApk(context, dl.apkFile)) {
-                            InstallResult.NeedsInstallPermission -> {
-                                Toast.makeText(
-                                    context,
-                                    "Enable 'Allow from this source', then tap Install Update.",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                            InstallResult.LaunchedInstaller -> Unit
-                            is InstallResult.Error -> {
-                                updateUiState = updateUiState.copy(errorMessage = installRes.message)
-                            }
-                        }
+                        installUpdateApk(dl.apkFile)
                     }
                     is DownloadUpdateResult.Error -> {
                         updateUiState = updateUiState.copy(
