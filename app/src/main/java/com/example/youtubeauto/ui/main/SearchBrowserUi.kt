@@ -10,6 +10,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -33,12 +34,14 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.youtubeauto.data.PlaybackSyncManager
 import com.example.youtubeauto.data.RemoteConnectionState
+import com.example.youtubeauto.data.YouTubeContinuation
 import com.example.youtubeauto.data.YouTubeSearchRepository
 import com.example.youtubeauto.data.YouTubeSearchResult
 import com.example.youtubeauto.data.YouTubeSearchVideo
 import com.example.youtubeauto.theme.AppColors
 import com.example.youtubeauto.theme.AppRadius
 import com.example.youtubeauto.theme.AppSpacing
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 @Composable
@@ -51,11 +54,15 @@ fun SearchTab(
 ) {
     val coroutineScope = rememberCoroutineScope()
     val delivery by PlaybackSyncManager.remoteDelivery.collectAsState()
+    val listState = rememberLazyListState()
 
     var autoFullscreen by rememberSaveable { mutableStateOf(true) }
     var isSearching by remember { mutableStateOf(false) }
+    var isLoadingMore by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
+    var loadMoreError by remember { mutableStateOf<String?>(null) }
     var videos by remember { mutableStateOf<List<YouTubeSearchVideo>>(emptyList()) }
+    var continuation by remember { mutableStateOf<YouTubeContinuation?>(null) }
     var lastLoadedQuery by rememberSaveable { mutableStateOf("") }
 
     val browseTopics = remember {
@@ -77,19 +84,48 @@ fun SearchTab(
         } else {
             focusManager.clearFocus()
             isSearching = true
+            isLoadingMore = false
             searchError = null
+            loadMoreError = null
+            continuation = null
             coroutineScope.launch {
                 when (val result = YouTubeSearchRepository.searchVideos(trimmed)) {
                     is YouTubeSearchResult.Success -> {
                         videos = result.videos
+                        continuation = result.continuation
                         lastLoadedQuery = trimmed
                         isSearching = false
                     }
                     is YouTubeSearchResult.Error -> {
                         videos = emptyList()
+                        continuation = null
                         lastLoadedQuery = trimmed
                         searchError = result.message
                         isSearching = false
+                    }
+                }
+            }
+        }
+    }
+
+    val triggerLoadMore: () -> Unit = {
+        val activeCont = continuation
+        if (activeCont != null && !isLoadingMore && !isSearching) {
+            isLoadingMore = true
+            loadMoreError = null
+            coroutineScope.launch {
+                val existingIds = videos.mapTo(HashSet()) { it.videoId }
+                when (val more = YouTubeSearchRepository.loadMoreVideos(activeCont, existingIds)) {
+                    is YouTubeSearchResult.Success -> {
+                        if (more.videos.isNotEmpty()) {
+                            videos = videos + more.videos
+                        }
+                        continuation = more.continuation
+                        isLoadingMore = false
+                    }
+                    is YouTubeSearchResult.Error -> {
+                        loadMoreError = more.message
+                        isLoadingMore = false
                     }
                 }
             }
@@ -125,6 +161,7 @@ fun SearchTab(
             when (val initial = YouTubeSearchRepository.searchVideos("trending music videos")) {
                 is YouTubeSearchResult.Success -> {
                     videos = initial.videos
+                    continuation = initial.continuation
                     lastLoadedQuery = "trending music videos"
                 }
                 is YouTubeSearchResult.Error -> {
@@ -135,7 +172,27 @@ fun SearchTab(
         }
     }
 
+    // Automatically load the next page of videos when scrolling near the end of the list.
+    LaunchedEffect(listState, videos.size, continuation, isSearching, isLoadingMore, loadMoreError) {
+        if (continuation == null || isSearching || isLoadingMore || loadMoreError != null) {
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val total = info.totalItemsCount
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total > 0 && lastVisible >= total - 4
+        }
+            .distinctUntilChanged()
+            .collect { nearEnd ->
+                if (nearEnd) {
+                    triggerLoadMore()
+                }
+            }
+    }
+
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 12.dp),
@@ -379,6 +436,93 @@ fun SearchTab(
                 SearchVideoResultCard(
                     video = video,
                     onClick = { playVideoOnCar(video) }
+                )
+            }
+
+            item(key = "load_more_footer") {
+                SearchResultsFooter(
+                    totalVideos = videos.size,
+                    hasMore = continuation != null,
+                    isLoadingMore = isLoadingMore,
+                    loadMoreError = loadMoreError,
+                    onLoadMore = triggerLoadMore
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchResultsFooter(
+    totalVideos: Int,
+    hasMore: Boolean,
+    isLoadingMore: Boolean,
+    loadMoreError: String?,
+    onLoadMore: () -> Unit
+) {
+    when {
+        isLoadingMore -> {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 12.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CircularProgressIndicator(
+                    color = AppColors.RedPrimary,
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "Loading more videos…",
+                    color = AppColors.TextSecondary,
+                    fontSize = 13.sp
+                )
+            }
+        }
+        loadMoreError != null -> {
+            RemoteActionButton(
+                onClick = onLoadMore,
+                modifier = Modifier.fillMaxWidth(),
+                primary = false
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Couldn’t load more · Tap to retry", fontSize = 13.sp)
+            }
+        }
+        hasMore -> {
+            RemoteActionButton(
+                onClick = onLoadMore,
+                modifier = Modifier.fillMaxWidth(),
+                primary = false
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ExpandMore,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Load more videos", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+        else -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Showing $totalVideos videos",
+                    color = AppColors.TextTertiary,
+                    fontSize = 12.sp
                 )
             }
         }

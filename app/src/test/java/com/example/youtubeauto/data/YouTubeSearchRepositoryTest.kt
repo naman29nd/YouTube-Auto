@@ -86,4 +86,81 @@ class YouTubeSearchRepositoryTest {
         assertTrue(YouTubeSearchRepository.isDirectVideoUrl("https://m.youtube.com/shorts/abcDEF12345"))
         assertFalse(YouTubeSearchRepository.isDirectVideoUrl("https://m.youtube.com/results?search_query=music"))
     }
+
+    @Test
+    fun extractsContinuationTokenAndContinuationResponseVideos() {
+        val initialJson = """
+            {
+              "contents": {
+                "sectionListRenderer": {
+                  "contents": [
+                    {
+                      "itemSectionRenderer": {
+                        "contents": [
+                          {
+                            "videoWithContextRenderer": {
+                              "videoId": "vidPageOne1",
+                              "headline": {"runs": [{"text": "First Page Video"}]}
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "continuationItemRenderer": {
+                        "continuationEndpoint": {
+                          "continuationCommand": {
+                            "token": "NEXT_PAGE_TOKEN_123"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+        val html = "<html><script>var ytInitialData = $initialJson;</script></html>"
+        assertEquals("NEXT_PAGE_TOKEN_123", YouTubeSearchRepository.extractContinuationTokenFromHtml(html))
+
+        val contJson = org.json.JSONObject(
+            """
+            {
+              "onResponseReceivedCommands": [
+                {
+                  "appendContinuationItemsAction": {
+                    "continuationItems": [
+                      {
+                        "itemSectionRenderer": {
+                          "contents": [
+                            {
+                              "videoWithContextRenderer": {
+                                "videoId": "vidPageTwo2",
+                                "headline": {"runs": [{"text": "Second Page Video"}]}
+                              }
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "continuationItemRenderer": {
+                          "continuationEndpoint": {
+                            "continuationCommand": {
+                              "token": "NEXT_PAGE_TOKEN_456"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+        val parsedCont = YouTubeSearchRepository.extractPageFromJson(contJson, HashSet())
+        assertEquals(1, parsedCont.videos.size)
+        assertEquals("vidPageTwo2", parsedCont.videos[0].videoId)
+        assertEquals("NEXT_PAGE_TOKEN_456", parsedCont.continuationToken)
+    }
 }

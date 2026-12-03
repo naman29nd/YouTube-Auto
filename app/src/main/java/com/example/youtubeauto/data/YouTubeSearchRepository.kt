@@ -19,14 +19,41 @@ data class YouTubeSearchVideo(
     val isLive: Boolean = false
 )
 
+data class YouTubeContinuation(
+    val apiKey: String,
+    val contextJson: String,
+    val token: String
+)
+
 sealed interface YouTubeSearchResult {
-    data class Success(val videos: List<YouTubeSearchVideo>) : YouTubeSearchResult
+    data class Success(
+        val videos: List<YouTubeSearchVideo>,
+        val continuation: YouTubeContinuation? = null
+    ) : YouTubeSearchResult
     data class Error(val message: String) : YouTubeSearchResult
 }
 
 object YouTubeSearchRepository {
     private const val MOBILE_USER_AGENT =
         "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, http://g.co/chrome) Chrome/120.0.0.0 Mobile Safari/537.36"
+    private const val MIN_INITIAL_VIDEOS = 15
+    private const val MAX_TRAVERSAL_NODES = 50_000
+
+    private val SKIP_TRAVERSAL_KEYS = setOf(
+        "loggingDirectives",
+        "responseContext",
+        "topbar",
+        "trackingParams",
+        "clickTrackingParams",
+        "accessibility",
+        "navigationEndpoint",
+        "serviceEndpoint",
+        "menu",
+        "thumbnail",
+        "badges",
+        "header",
+        "footer"
+    )
 
     fun isDirectUrlInput(input: String): Boolean {
         val trimmed = input.trim()
@@ -54,7 +81,32 @@ object YouTubeSearchRepository {
             val encoded = URLEncoder.encode(trimmed, "UTF-8")
             "https://m.youtube.com/results?search_query=$encoded"
         }
-        fetchAndParse(targetUrl)
+        val firstPage = fetchAndParse(targetUrl)
+        if (firstPage !is YouTubeSearchResult.Success) {
+            return@withContext firstPage
+        }
+        if (firstPage.videos.size >= MIN_INITIAL_VIDEOS || firstPage.continuation == null) {
+            return@withContext firstPage
+        }
+        // If Page 1 had many Shorts/shelves leaving fewer regular videos, top up with Page 2 right away.
+        val combined = firstPage.videos.toMutableList()
+        val seenIds = combined.map { it.videoId }.toHashSet()
+        var nextContinuation: YouTubeContinuation? = firstPage.continuation
+        if (nextContinuation != null) {
+            val nextPage = fetchContinuationPage(nextContinuation, seenIds)
+            if (nextPage is YouTubeSearchResult.Success) {
+                combined.addAll(nextPage.videos)
+                nextContinuation = nextPage.continuation
+            }
+        }
+        YouTubeSearchResult.Success(combined, nextContinuation)
+    }
+
+    suspend fun loadMoreVideos(
+        continuation: YouTubeContinuation,
+        existingIds: Set<String>
+    ): YouTubeSearchResult = withContext(Dispatchers.IO) {
+        fetchContinuationPage(continuation, existingIds.toHashSet())
     }
 
     private fun fetchAndParse(targetUrl: String): YouTubeSearchResult {
@@ -72,11 +124,15 @@ object YouTubeSearchRepository {
                     return YouTubeSearchResult.Error("YouTube returned HTTP $code.")
                 }
                 val html = conn.inputStream.bufferedReader().use { it.readText() }
-                val videos = parseSearchResultsFromHtml(html)
-                if (videos.isEmpty()) {
+                val initialData = extractYtInitialData(html)
+                    ?: return YouTubeSearchResult.Error("Could not read YouTube search results.")
+                val seenIds = HashSet<String>()
+                val parsed = extractPageFromJson(initialData, seenIds)
+                if (parsed.videos.isEmpty()) {
                     YouTubeSearchResult.Error("No playable videos found. Try another search or open directly on the car screen.")
                 } else {
-                    YouTubeSearchResult.Success(videos)
+                    val continuation = buildContinuation(html, parsed.continuationToken)
+                    YouTubeSearchResult.Success(parsed.videos, continuation)
                 }
             } finally {
                 conn.disconnect()
@@ -86,9 +142,72 @@ object YouTubeSearchRepository {
         }
     }
 
+    private fun fetchContinuationPage(
+        continuation: YouTubeContinuation,
+        seenIds: MutableSet<String>
+    ): YouTubeSearchResult {
+        return try {
+            val payload = JSONObject().apply {
+                put("context", JSONObject(continuation.contextJson))
+                put("continuation", continuation.token)
+            }.toString()
+            val conn = (URL("https://m.youtube.com/youtubei/v1/search?key=${continuation.apiKey}").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 10_000
+                readTimeout = 12_000
+                setRequestProperty("User-Agent", MOBILE_USER_AGENT)
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+            }
+            try {
+                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    return YouTubeSearchResult.Error("YouTube returned HTTP $code while loading more.")
+                }
+                val jsonText = conn.inputStream.bufferedReader().use { it.readText() }
+                val parsed = extractPageFromJson(JSONObject(jsonText), seenIds)
+                val next = parsed.continuationToken
+                    ?.takeIf { it.isNotBlank() && it != continuation.token }
+                    ?.let { continuation.copy(token = it) }
+                YouTubeSearchResult.Success(parsed.videos, next)
+            } finally {
+                conn.disconnect()
+            }
+        } catch (e: Exception) {
+            YouTubeSearchResult.Error("Could not load more videos: ${e.message ?: "Network error"}")
+        }
+    }
+
+    internal data class ParsedPage(
+        val videos: List<YouTubeSearchVideo>,
+        val continuationToken: String?
+    )
+
     internal fun parseSearchResultsFromHtml(html: String): List<YouTubeSearchVideo> {
         val initialData = extractYtInitialData(html) ?: return emptyList()
-        return extractVideosFromJson(initialData)
+        return extractPageFromJson(initialData, HashSet()).videos
+    }
+
+    internal fun extractContinuationTokenFromHtml(html: String): String? {
+        val initialData = extractYtInitialData(html) ?: return null
+        return extractPageFromJson(initialData, HashSet()).continuationToken
+    }
+
+    private fun buildContinuation(html: String, token: String?): YouTubeContinuation? {
+        val cleanToken = token?.trim().orEmpty()
+        if (cleanToken.isEmpty()) return null
+        val apiKey = Regex(""""INNERTUBE_API_KEY"\s*:\s*"([^"]+)"""")
+            .find(html)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.trim()
+            .orEmpty()
+        if (apiKey.isEmpty()) return null
+        val contextMatch = Regex(""""INNERTUBE_CONTEXT"\s*:\s*\{""").find(html) ?: return null
+        val contextJson = extractBalancedJson(html, contextMatch.range.last) ?: return null
+        return YouTubeContinuation(apiKey = apiKey, contextJson = contextJson, token = cleanToken)
     }
 
     internal fun extractYtInitialData(html: String): JSONObject? {
@@ -180,16 +299,22 @@ object YouTubeSearchRepository {
         return null
     }
 
-    private fun extractVideosFromJson(root: JSONObject): List<YouTubeSearchVideo> {
+    internal fun extractPageFromJson(
+        root: JSONObject,
+        seenIds: MutableSet<String>
+    ): ParsedPage {
         val results = mutableListOf<YouTubeSearchVideo>()
-        val seenIds = HashSet<String>()
-        val queue = ArrayDeque<Any>()
-        queue.addLast(root.optJSONObject("contents") ?: root)
+        var continuationToken: String? = null
+        val stack = ArrayDeque<Any>()
+        val startNode: Any = root.optJSONObject("contents")
+            ?: root.optJSONArray("onResponseReceivedCommands")
+            ?: root
+        stack.addFirst(startNode)
         var visited = 0
 
-        while (queue.isNotEmpty() && visited < 12_000 && results.size < 25) {
+        while (stack.isNotEmpty() && visited < MAX_TRAVERSAL_NODES) {
             visited++
-            when (val current = queue.removeFirst()) {
+            when (val current = stack.removeFirst()) {
                 is JSONObject -> {
                     val renderer = current.optJSONObject("videoWithContextRenderer")
                         ?: current.optJSONObject("videoRenderer")
@@ -200,30 +325,58 @@ object YouTubeSearchRepository {
                                 results.add(video)
                             }
                         }
+                        continue
                     }
+
+                    if (continuationToken == null) {
+                        val contItem = current.optJSONObject("continuationItemRenderer")
+                        val token = contItem
+                            ?.optJSONObject("continuationEndpoint")
+                            ?.optJSONObject("continuationCommand")
+                            ?.optString("token", "")
+                            ?.trim()
+                            .orEmpty()
+                            .ifEmpty {
+                                current.optJSONObject("nextContinuationData")
+                                    ?.optString("continuation", "")
+                                    ?.trim()
+                                    .orEmpty()
+                            }
+                        if (token.isNotEmpty()) {
+                            continuationToken = token
+                        }
+                    }
+
+                    val children = ArrayList<Any>()
                     val keys = current.keys()
                     while (keys.hasNext()) {
                         val key = keys.next()
-                        if (key == "videoWithContextRenderer" || key == "videoRenderer" || key == "compactVideoRenderer") {
+                        if (key in SKIP_TRAVERSAL_KEYS ||
+                            key == "continuationItemRenderer" ||
+                            key == "nextContinuationData"
+                        ) {
                             continue
                         }
                         val child = current.opt(key)
                         if (child is JSONObject || child is JSONArray) {
-                            queue.addLast(child)
+                            children.add(child)
                         }
+                    }
+                    for (i in children.size - 1 downTo 0) {
+                        stack.addFirst(children[i])
                     }
                 }
                 is JSONArray -> {
-                    for (i in 0 until current.length()) {
+                    for (i in current.length() - 1 downTo 0) {
                         val child = current.opt(i)
                         if (child is JSONObject || child is JSONArray) {
-                            queue.addLast(child)
+                            stack.addFirst(child)
                         }
                     }
                 }
             }
         }
-        return results
+        return ParsedPage(results, continuationToken)
     }
 
     private fun parseVideoRenderer(renderer: JSONObject): YouTubeSearchVideo? {
