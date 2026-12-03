@@ -163,4 +163,61 @@ class YouTubeSearchRepositoryTest {
         assertEquals("vidPageTwo2", parsedCont.videos[0].videoId)
         assertEquals("NEXT_PAGE_TOKEN_456", parsedCont.continuationToken)
     }
+
+    @Test
+    fun excludesShortsFromParsedSearchResults() {
+        val mixedJson = """
+            {
+              "contents": {
+                "sectionListRenderer": {
+                  "contents": [
+                    {
+                      "itemSectionRenderer": {
+                        "contents": [
+                          {
+                            "videoWithContextRenderer": {
+                              "videoId": "shortReel11",
+                              "headline": {"runs": [{"text": "Short With Reel Endpoint"}]},
+                              "navigationEndpoint": {
+                                "reelWatchEndpoint": {"videoId": "shortReel11"},
+                                "commandMetadata": {"webCommandMetadata": {"url": "/shorts/shortReel11"}}
+                              }
+                            }
+                          },
+                          {
+                            "videoWithContextRenderer": {
+                              "videoId": "shortBadge2",
+                              "headline": {"runs": [{"text": "Short With Overlay Style"}]},
+                              "thumbnailOverlays": [
+                                {"thumbnailOverlayTimeStatusRenderer": {"style": "SHORTS"}}
+                              ]
+                            }
+                          },
+                          {
+                            "videoWithContextRenderer": {
+                              "videoId": "normalVid33",
+                              "headline": {"runs": [{"text": "Full Length Concert Video"}]},
+                              "lengthText": {"runs": [{"text": "45:12"}]},
+                              "navigationEndpoint": {
+                                "watchEndpoint": {"videoId": "normalVid33"},
+                                "commandMetadata": {"webCommandMetadata": {"url": "/watch?v=normalVid33"}}
+                              },
+                              "thumbnailOverlays": [
+                                {"thumbnailOverlayTimeStatusRenderer": {"style": "DEFAULT"}}
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+        val html = "<html><script>var ytInitialData = $mixedJson;</script></html>"
+        val parsed = YouTubeSearchRepository.parseSearchResultsFromHtml(html)
+        assertEquals(1, parsed.size)
+        assertEquals("normalVid33", parsed[0].videoId)
+    }
 }

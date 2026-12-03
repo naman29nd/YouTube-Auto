@@ -52,7 +52,9 @@ object YouTubeSearchRepository {
         "thumbnail",
         "badges",
         "header",
-        "footer"
+        "footer",
+        "gridShelfViewModel",
+        "reelShelfRenderer"
     )
 
     fun isDirectUrlInput(input: String): Boolean {
@@ -85,28 +87,61 @@ object YouTubeSearchRepository {
         if (firstPage !is YouTubeSearchResult.Success) {
             return@withContext firstPage
         }
-        if (firstPage.videos.size >= MIN_INITIAL_VIDEOS || firstPage.continuation == null) {
-            return@withContext firstPage
+        val seenIds = firstPage.videos.mapTo(HashSet()) { it.videoId }
+        val (videos, nextCont) = topUpPages(
+            initialVideos = firstPage.videos,
+            initialContinuation = firstPage.continuation,
+            seenIds = seenIds,
+            minResults = MIN_INITIAL_VIDEOS,
+            maxExtraPages = 2
+        )
+        if (videos.isEmpty()) {
+            YouTubeSearchResult.Error("No playable full-length videos found. Try another search or open directly on the car screen.")
+        } else {
+            YouTubeSearchResult.Success(videos, nextCont)
         }
-        // If Page 1 had many Shorts/shelves leaving fewer regular videos, top up with Page 2 right away.
-        val combined = firstPage.videos.toMutableList()
-        val seenIds = combined.map { it.videoId }.toHashSet()
-        var nextContinuation: YouTubeContinuation? = firstPage.continuation
-        if (nextContinuation != null) {
-            val nextPage = fetchContinuationPage(nextContinuation, seenIds)
-            if (nextPage is YouTubeSearchResult.Success) {
-                combined.addAll(nextPage.videos)
-                nextContinuation = nextPage.continuation
-            }
-        }
-        YouTubeSearchResult.Success(combined, nextContinuation)
     }
 
     suspend fun loadMoreVideos(
         continuation: YouTubeContinuation,
         existingIds: Set<String>
     ): YouTubeSearchResult = withContext(Dispatchers.IO) {
-        fetchContinuationPage(continuation, existingIds.toHashSet())
+        val seenIds = existingIds.toHashSet()
+        val firstBatch = fetchContinuationPage(continuation, seenIds)
+        if (firstBatch !is YouTubeSearchResult.Success) {
+            return@withContext firstBatch
+        }
+        val (videos, nextCont) = topUpPages(
+            initialVideos = firstBatch.videos,
+            initialContinuation = firstBatch.continuation,
+            seenIds = seenIds,
+            minResults = 1,
+            maxExtraPages = 2
+        )
+        YouTubeSearchResult.Success(videos, nextCont)
+    }
+
+    private fun topUpPages(
+        initialVideos: List<YouTubeSearchVideo>,
+        initialContinuation: YouTubeContinuation?,
+        seenIds: MutableSet<String>,
+        minResults: Int,
+        maxExtraPages: Int
+    ): Pair<List<YouTubeSearchVideo>, YouTubeContinuation?> {
+        if (initialVideos.size >= minResults || initialContinuation == null) {
+            return initialVideos to initialContinuation
+        }
+        val combined = initialVideos.toMutableList()
+        var nextContinuation: YouTubeContinuation? = initialContinuation
+        var extraPages = 0
+        while (combined.size < minResults && nextContinuation != null && extraPages < maxExtraPages) {
+            extraPages++
+            val nextPage = fetchContinuationPage(nextContinuation, seenIds)
+            if (nextPage !is YouTubeSearchResult.Success) break
+            combined.addAll(nextPage.videos)
+            nextContinuation = nextPage.continuation
+        }
+        return combined to nextContinuation
     }
 
     private fun fetchAndParse(targetUrl: String): YouTubeSearchResult {
@@ -128,10 +163,10 @@ object YouTubeSearchRepository {
                     ?: return YouTubeSearchResult.Error("Could not read YouTube search results.")
                 val seenIds = HashSet<String>()
                 val parsed = extractPageFromJson(initialData, seenIds)
-                if (parsed.videos.isEmpty()) {
+                val continuation = buildContinuation(html, parsed.continuationToken)
+                if (parsed.videos.isEmpty() && continuation == null) {
                     YouTubeSearchResult.Error("No playable videos found. Try another search or open directly on the car screen.")
                 } else {
-                    val continuation = buildContinuation(html, parsed.continuationToken)
                     YouTubeSearchResult.Success(parsed.videos, continuation)
                 }
             } finally {
@@ -380,6 +415,7 @@ object YouTubeSearchRepository {
     }
 
     private fun parseVideoRenderer(renderer: JSONObject): YouTubeSearchVideo? {
+        if (isShortsRenderer(renderer)) return null
         val videoId = renderer.optString("videoId", "").trim()
         if (videoId.length != 11) return null
 
@@ -422,6 +458,28 @@ object YouTubeSearchRepository {
             thumbnailUrl = thumb,
             isLive = isLive
         )
+    }
+
+    private fun isShortsRenderer(renderer: JSONObject): Boolean {
+        val nav = renderer.optJSONObject("navigationEndpoint")
+        if (nav?.has("reelWatchEndpoint") == true) return true
+        val cmdUrl = nav?.optJSONObject("commandMetadata")
+            ?.optJSONObject("webCommandMetadata")
+            ?.optString("url", "")
+            .orEmpty()
+        if (cmdUrl.contains("/shorts/", ignoreCase = true)) return true
+
+        val overlays = renderer.optJSONArray("thumbnailOverlays")
+        if (overlays != null) {
+            for (i in 0 until overlays.length()) {
+                val style = overlays.optJSONObject(i)
+                    ?.optJSONObject("thumbnailOverlayTimeStatusRenderer")
+                    ?.optString("style", "")
+                    .orEmpty()
+                if (style.equals("SHORTS", ignoreCase = true)) return true
+            }
+        }
+        return false
     }
 
     private fun readText(obj: JSONObject?): String {
