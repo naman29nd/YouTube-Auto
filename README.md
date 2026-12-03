@@ -1,8 +1,8 @@
 <div align="center">
 
-# YT Auto (YouTube for Android Auto)
+# YT Auto — YouTube for Android Auto (`naman29nd`)
 
-**Watch YouTube on your Android Auto car display with steering wheel sync, double-tap seek gestures, reverse-camera state preservation, and an AMOLED phone remote companion.**
+**YouTube Auto by [naman29nd](https://github.com/naman29nd/YouTube-Auto) — Watch YouTube on your Android Auto car display with 1-tap Shizuku setup, in-phone video search & browse, steering wheel sync, double-tap seek gestures, and reverse-camera state preservation.**
 
 <br />
 
@@ -33,8 +33,9 @@
 * **Steering Wheel & Instrument Cluster Sync:** Uses Android's native `MediaSession` to route steering wheel **Next / Previous / Play / Pause** buttons and broadcast video title, channel name, and duration to compatible car gauge clusters (MID).
 * **AMOLED Phone Companion Remote:**
   * **Remote Tab:** Live thumbnail, timeline scrubbing slider, Play/Pause, ±10s seek, Next/Previous, Refresh, resolution selector (`Auto` up to `2160p`), and Google account sign-in cookie sync.
-  * **Search Tab:** Search YouTube or paste any YouTube URL directly from your phone to the car screen.
-  * **Setup & Settings Tabs:** Connection guide, URL reset, driving safety controls, and built-in GitHub updater.
+  * **Search & Browse Tab:** Browse trending/music/podcasts/comedy videos right inside the phone app (with Shorts filtered out and endless scrolling), then tap any video to open it fullscreen on your car display, or paste any YouTube URL.
+  * **Live Setup Doctor & 1-Tap Shizuku Fixer:** Automatically checks install source, Android Auto settings, and phone battery/OEM restrictions — and lets Shizuku fix and update everything on any Android phone without a PC.
+  * **Settings Tab:** Connection guide, URL reset, driving safety controls, and built-in GitHub updater.
 * **Built-in GitHub App Updater:** Check for new releases right inside **Settings → Check App Update**, read release changelogs, and download the latest APK in one tap (with an automatic backup saved to `Downloads/YT Auto/`).
 * **Driving Safety Lock:** Monitors `CAR_SPEED` to pause playback and show a safety overlay while moving (with an optional Developer Mode override behind a 10-tap unlock and liability warning).
 
