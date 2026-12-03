@@ -18,7 +18,10 @@ enum class RemoteConnectionState {
         get() = this == CONNECTED || this == DISPLAY_PAUSED
 }
 
-class RemotePageRequest internal constructor(val url: String)
+class RemotePageRequest internal constructor(
+    val url: String,
+    val enterFullscreenOnOpen: Boolean = false
+)
 
 enum class RemoteDeliveryStatus {
     WAITING_FOR_DISPLAY,
@@ -134,8 +137,8 @@ object PlaybackSyncManager {
         }
     }
 
-    fun requestRemotePage(url: String) {
-        val request = RemotePageRequest(url)
+    fun requestRemotePage(url: String, enterFullscreenOnOpen: Boolean = false) {
+        val request = RemotePageRequest(url, enterFullscreenOnOpen)
         deliveryTimeout?.cancel()
         if (_connectionState.value == RemoteConnectionState.CONNECTED && openRemotePage != null) {
             dispatchRemotePage(request)

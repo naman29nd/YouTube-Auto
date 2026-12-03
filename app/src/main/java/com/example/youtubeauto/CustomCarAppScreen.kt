@@ -452,6 +452,7 @@ class CustomCarAppScreen(carContext: CarContext) : Screen(carContext) {
                             virtualDisplay?.resize(surfaceWidth, surfaceHeight, surfaceDpi)
                             virtualDisplay?.setSurface(surface)
                             presentation?.show()
+                            presentation?.resumePoller()
                             presentation?.let { PlaybackSyncManager.connectRemoteDisplay(it::openRemotePage) }
                             if (wasPlayingBeforeSurfaceDestroyed) {
                                 mainHandler.postDelayed({
@@ -536,6 +537,7 @@ class CustomCarAppScreen(carContext: CarContext) : Screen(carContext) {
                 if (presentation != null) {
                     PlaybackSyncManager.updateConnectionState(RemoteConnectionState.DISPLAY_PAUSED)
                 }
+                presentation?.pausePoller()
                 android.util.Log.d("CustomCarAppScreen", "Surface destroyed (e.g. reverse camera). Pausing display without destroying WebView.")
                 unregisterSpeedListener()
                 pendingTapRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -665,12 +667,29 @@ class CarPresentation(
 
     private var remotePage: RemotePageRequest? = null
     private var remotePageStarted = false
+    private var autoFullscreenPending = false
+    private var autoFullscreenAttempts = 0
+    private val autoFullscreenRunnable = object : Runnable {
+        override fun run() {
+            if (!isPollerActive || isSimulatedFullscreen || customView != null) return
+            val bypassAllowed = SharedPrefManager(context).allowPlaybackWhileDriving
+            if (isCarMovingState && !bypassAllowed) return
+
+            enterFullscreenFromRemote()
+            autoFullscreenAttempts++
+            if (autoFullscreenAttempts < 8) {
+                mainHandler.postDelayed(this, 450)
+            }
+        }
+    }
 
     fun isOpeningRemotePage(url: String): Boolean = remotePage?.url == url
 
     fun openRemotePage(request: RemotePageRequest) {
+        mainHandler.removeCallbacks(autoFullscreenRunnable)
         remotePage = request
         remotePageStarted = false
+        autoFullscreenPending = request.enterFullscreenOnOpen
         try {
             webView.stopLoading()
             SharedPrefManager(context).streamUrl = request.url
@@ -684,7 +703,18 @@ class CarPresentation(
     private fun finishRemotePage(status: RemoteDeliveryStatus) {
         val request = remotePage ?: return
         remotePage = null
+        val shouldEnterFullscreen = status == RemoteDeliveryStatus.OPENED && autoFullscreenPending
+        autoFullscreenPending = false
         PlaybackSyncManager.completeRemotePage(request, status)
+        if (shouldEnterFullscreen) {
+            scheduleAutoEnterCarFullscreen()
+        }
+    }
+
+    private fun scheduleAutoEnterCarFullscreen() {
+        mainHandler.removeCallbacks(autoFullscreenRunnable)
+        autoFullscreenAttempts = 0
+        mainHandler.postDelayed(autoFullscreenRunnable, 250)
     }
 
     private fun isRemoteTarget(url: String): Boolean {
@@ -840,12 +870,19 @@ class CarPresentation(
             
             applyStyles();
             
-            if (document.documentElement && !window.StyleObserverActive) {
-                window.StyleObserverActive = true;
-                var observer = new MutationObserver(function() {
-                    applyStyles();
-                });
-                observer.observe(document.documentElement, { childList: true, subtree: true });
+            if (!document.getElementById('simulated-fullscreen-style') && !window.StyleObserverActive) {
+                var headTarget = document.head || document.documentElement;
+                if (headTarget) {
+                    window.StyleObserverActive = true;
+                    var headObserver = new MutationObserver(function() {
+                        applyStyles();
+                        if (document.getElementById('simulated-fullscreen-style')) {
+                            headObserver.disconnect();
+                            window.StyleObserverActive = false;
+                        }
+                    });
+                    headObserver.observe(headTarget, { childList: true });
+                }
             }
             
             if (window.ytAutoCarVideo) return;
@@ -912,11 +949,19 @@ class CarPresentation(
         })();
     """.trimIndent()
 
-    private val videoStatePollJs by lazy {
+    private val metadataHelperJs by lazy {
         val metadataReader = context.assets.open("now-playing-metadata.js").bufferedReader().use { it.readText() }
         """
         (function() {
+            if (typeof window.__ytAutoReadMetadata === 'function') return;
             $metadataReader
+            window.__ytAutoReadMetadata = readNowPlayingMetadata;
+        })();
+        """.trimIndent()
+    }
+
+    private val videoStatePollJs = """
+        (function() {
             var video = null;
             var videos = document.querySelectorAll('video');
             for (var i = 0; i < videos.length; i++) {
@@ -943,12 +988,19 @@ class CarPresentation(
                 }
                 return;
             }
+            if (typeof window.__ytAutoReadMetadata !== 'function') {
+                if (!window.__ytAutoMetadataRequested && window.AndroidPlayback && window.AndroidPlayback.requestMetadataHelper) {
+                    window.__ytAutoMetadataRequested = true;
+                    window.AndroidPlayback.requestMetadataHelper();
+                }
+                return;
+            }
             var player = document.querySelector('.html5-video-player');
             var title = "";
             var titleEl = document.querySelector('h2.slim-video-metadata-title, .ytm-slim-video-metadata-title, h1.media-item-metadata-title, .ytm-slim-video-information-holder .ytm-slim-video-metadata-title');
             if (titleEl) { title = titleEl.innerText; } else { title = document.title.replace(" - YouTube", ""); }
             var rawDur = video.duration;
-            var metadata = readNowPlayingMetadata(videoId, player, rawDur);
+            var metadata = window.__ytAutoReadMetadata(videoId, player, rawDur);
             var isLive = !isFinite(rawDur) || rawDur <= 0;
             
             var qualityLevels = [];
@@ -987,7 +1039,6 @@ class CarPresentation(
             }
         })();
         """.trimIndent()
-    }
 
     private val splashHtml = """
         <!DOCTYPE html>
@@ -1226,6 +1277,7 @@ class CarPresentation(
                     }
                     if (url != null && isRemoteTarget(url)) remotePageStarted = true
                     injectFullscreenHelper()
+                    injectMetadataHelper()
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -1234,6 +1286,7 @@ class CarPresentation(
                         finishRemotePage(RemoteDeliveryStatus.OPENED)
                     }
                     injectFullscreenHelper()
+                    injectMetadataHelper()
                     if (url != null && !url.startsWith("about:") && !url.contains("accounts.google")) {
                         onUrlNavigated?.invoke(url)
                     }
@@ -1368,6 +1421,15 @@ class CarPresentation(
         fun reportPlaybackState(jsonStr: String) {
             mainHandler.post {
                 handlePlaybackStateJson(jsonStr)
+            }
+        }
+
+        @JavascriptInterface
+        fun requestMetadataHelper() {
+            mainHandler.post {
+                if (::webView.isInitialized) {
+                    injectMetadataHelper()
+                }
             }
         }
     }
@@ -1610,6 +1672,22 @@ class CarPresentation(
         webView.evaluateJavascript(adBlockAndFullscreenJs, null)
     }
 
+    fun injectMetadataHelper() {
+        webView.evaluateJavascript(metadataHelperJs, null)
+    }
+
+    fun pausePoller() {
+        isPollerActive = false
+        pollRunnable?.let { mainHandler.removeCallbacks(it) }
+        mainHandler.removeCallbacks(autoFullscreenRunnable)
+    }
+
+    fun resumePoller() {
+        if (::webView.isInitialized && !isPollerActive) {
+            startPlaybackStatePoll()
+        }
+    }
+
     private fun enterFullscreenFromRemote() {
         val bypassAllowed = SharedPrefManager(context).allowPlaybackWhileDriving
         if ((isCarMovingState && !bypassAllowed) || isSimulatedFullscreen || customView != null) return
@@ -1621,6 +1699,8 @@ class CarPresentation(
     }
 
     fun exitFullscreen() {
+        autoFullscreenPending = false
+        mainHandler.removeCallbacks(autoFullscreenRunnable)
         if (isSimulatedFullscreen) {
             webView.evaluateJavascript("window.ytAutoCarVideo && window.ytAutoCarVideo.exit();", null)
         } else {

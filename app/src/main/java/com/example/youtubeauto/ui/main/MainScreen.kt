@@ -14,8 +14,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -31,8 +29,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -401,163 +397,7 @@ fun RemoteControlTab(
 }
 
 @Composable
-fun SearchTab(
-    urlInput: String,
-    onUrlChange: (String) -> Unit,
-    connectionState: RemoteConnectionState,
-    context: Context,
-    focusManager: androidx.compose.ui.focus.FocusManager
-) {
-    val scrollState = rememberScrollState()
-    val delivery by PlaybackSyncManager.remoteDelivery.collectAsState()
-    val sendQuery = {
-        if (urlInput.isNotBlank()) {
-            PlaybackSyncManager.requestRemotePage(formatStreamInput(urlInput))
-            focusManager.clearFocus()
-        } else {
-            Toast.makeText(context, "Enter a search query or YouTube link", Toast.LENGTH_SHORT).show()
-        }
-    }
-    val shortcuts = remember {
-        listOf(
-            "YouTube Home" to "https://m.youtube.com",
-            "Trending" to "https://m.youtube.com/feed/trending",
-            "Subscriptions" to "https://m.youtube.com/feed/subscriptions"
-        )
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(start = 12.dp, end = 12.dp, bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(AppSpacing.standard)
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            color = AppColors.BgBlack,
-            shape = RoundedCornerShape(AppRadius.card),
-            border = BorderStroke(1.dp, PanelRim)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(PanelFill)
-                    .padding(AppSpacing.lg)
-            ) {
-                Text(
-                    text = "Search YouTube",
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = AppColors.TextPrimary
-                )
-                Text(
-                    text = "Enter a search query or paste a YouTube link to play on Android Auto.",
-                    fontSize = 13.sp,
-                    color = AppColors.TextSecondary,
-                    modifier = Modifier.padding(top = 4.dp, bottom = AppSpacing.standard)
-                )
-
-                OutlinedTextField(
-                    value = urlInput,
-                    onValueChange = onUrlChange,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(AppRadius.chip),
-                    textStyle = LocalTextStyle.current.copy(color = AppColors.TextPrimary, fontSize = 15.sp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = AppColors.SurfaceSecondary,
-                        unfocusedContainerColor = AppColors.SurfaceSecondary,
-                        focusedBorderColor = AppColors.RedPrimary,
-                        unfocusedBorderColor = PanelRim,
-                        cursorColor = AppColors.RedPrimary
-                    ),
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = null,
-                            tint = AppColors.TextSecondary
-                        )
-                    },
-                    trailingIcon = {
-                        if (urlInput.isNotEmpty()) {
-                            IconButton(onClick = { onUrlChange("") }) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Clear search",
-                                    tint = AppColors.TextSecondary
-                                )
-                            }
-                        }
-                    },
-                    placeholder = {
-                        Text("Search videos or paste link…", color = AppColors.TextTertiary)
-                    },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Text,
-                        imeAction = ImeAction.Search
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onSearch = { sendQuery() }
-                    )
-                )
-
-                Spacer(modifier = Modifier.height(AppSpacing.md))
-
-                RemoteActionButton(
-                    onClick = sendQuery,
-                    modifier = Modifier.fillMaxWidth(),
-                    primary = true
-                ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(AppSpacing.sm))
-                    Text("Send to car display", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                }
-
-                Spacer(modifier = Modifier.height(AppSpacing.standard))
-
-                Text(
-                    text = "Quick shortcuts",
-                    fontSize = 13.sp,
-                    color = AppColors.TextSecondary,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(bottom = AppSpacing.sm)
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm)
-                ) {
-                    shortcuts.forEach { (label, url) ->
-                        val isSelected = urlInput == url
-                        Box(
-                            modifier = Modifier
-                                .heightIn(min = 44.dp)
-                                .controlSurface(RoundedCornerShape(AppRadius.chip), primary = isSelected)
-                                .clickable { onUrlChange(url) }
-                                .padding(horizontal = 14.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                color = AppColors.TextPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        RemoteDeliveryCard(connectionState, delivery)
-    }
-}
-
-@Composable
-private fun RemoteDeliveryCard(connectionState: RemoteConnectionState, delivery: RemoteDelivery?) {
+internal fun RemoteDeliveryCard(connectionState: RemoteConnectionState, delivery: RemoteDelivery?) {
     val status = delivery?.status
     val isFailure = status == RemoteDeliveryStatus.LOAD_FAILED ||
         status == RemoteDeliveryStatus.CONNECTION_LOST || status == RemoteDeliveryStatus.TIMED_OUT
