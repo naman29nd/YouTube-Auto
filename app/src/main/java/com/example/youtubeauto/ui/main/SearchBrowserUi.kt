@@ -65,6 +65,11 @@ fun SearchTab(
     var continuation by remember { mutableStateOf<YouTubeContinuation?>(null) }
     var lastLoadedQuery by rememberSaveable { mutableStateOf("") }
 
+    var searchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var loadMoreJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var searchGeneration by remember { mutableIntStateOf(0) }
+    var autoLoadSuppressed by remember { mutableStateOf(false) }
+
     val browseTopics = remember {
         listOf(
             "Trending" to "trending music videos",
@@ -83,15 +88,21 @@ fun SearchTab(
             Toast.makeText(context, "Enter a search query or YouTube link", Toast.LENGTH_SHORT).show()
         } else {
             focusManager.clearFocus()
+            searchJob?.cancel()
+            loadMoreJob?.cancel()
+            val requestId = ++searchGeneration
             isSearching = true
             isLoadingMore = false
+            autoLoadSuppressed = false
             searchError = null
             loadMoreError = null
             continuation = null
-            coroutineScope.launch {
-                when (val result = YouTubeSearchRepository.searchVideos(trimmed)) {
+            searchJob = coroutineScope.launch {
+                val result = YouTubeSearchRepository.searchVideos(trimmed)
+                if (requestId != searchGeneration) return@launch
+                when (result) {
                     is YouTubeSearchResult.Success -> {
-                        videos = result.videos
+                        videos = result.videos.distinctBy { it.videoId }
                         continuation = result.continuation
                         lastLoadedQuery = trimmed
                         isSearching = false
@@ -111,14 +122,24 @@ fun SearchTab(
     val triggerLoadMore: () -> Unit = {
         val activeCont = continuation
         if (activeCont != null && !isLoadingMore && !isSearching) {
+            val requestId = searchGeneration
             isLoadingMore = true
             loadMoreError = null
-            coroutineScope.launch {
+            loadMoreJob?.cancel()
+            loadMoreJob = coroutineScope.launch {
                 val existingIds = videos.mapTo(HashSet()) { it.videoId }
-                when (val more = YouTubeSearchRepository.loadMoreVideos(activeCont, existingIds)) {
+                val more = YouTubeSearchRepository.loadMoreVideos(activeCont, existingIds)
+                if (requestId != searchGeneration) return@launch
+                when (more) {
                     is YouTubeSearchResult.Success -> {
-                        if (more.videos.isNotEmpty()) {
-                            videos = videos + more.videos
+                        val currentIds = videos.mapTo(HashSet()) { it.videoId }
+                        val uniqueNewVideos = more.videos.filter { currentIds.add(it.videoId) }
+                        if (uniqueNewVideos.isNotEmpty()) {
+                            videos = videos + uniqueNewVideos
+                            autoLoadSuppressed = false
+                        } else {
+                            // Stop auto-paging if YouTube keeps returning empty pages.
+                            autoLoadSuppressed = true
                         }
                         continuation = more.continuation
                         isLoadingMore = false
@@ -157,10 +178,13 @@ fun SearchTab(
     // Load initial Trending videos once so back-seat passengers can browse immediately.
     LaunchedEffect(Unit) {
         if (videos.isEmpty() && lastLoadedQuery.isEmpty() && !isSearching) {
+            val requestId = ++searchGeneration
             isSearching = true
-            when (val initial = YouTubeSearchRepository.searchVideos("trending music videos")) {
+            val initial = YouTubeSearchRepository.searchVideos("trending music videos")
+            if (requestId != searchGeneration) return@LaunchedEffect
+            when (initial) {
                 is YouTubeSearchResult.Success -> {
-                    videos = initial.videos
+                    videos = initial.videos.distinctBy { it.videoId }
                     continuation = initial.continuation
                     lastLoadedQuery = "trending music videos"
                 }
@@ -173,8 +197,8 @@ fun SearchTab(
     }
 
     // Automatically load the next page of videos when scrolling near the end of the list.
-    LaunchedEffect(listState, videos.size, continuation, isSearching, isLoadingMore, loadMoreError) {
-        if (continuation == null || isSearching || isLoadingMore || loadMoreError != null) {
+    LaunchedEffect(listState, videos.size, continuation, isSearching, isLoadingMore, loadMoreError, autoLoadSuppressed) {
+        if (continuation == null || isSearching || isLoadingMore || loadMoreError != null || autoLoadSuppressed) {
             return@LaunchedEffect
         }
         snapshotFlow {

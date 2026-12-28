@@ -50,4 +50,20 @@ class RemoteDeliveryTest {
             Dispatchers.resetMain()
         }
     }
+
+    @Test
+    fun marksWaitingRequestAsConnectionLostOnDisconnect() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            PlaybackSyncManager.resetOnDisconnect()
+            PlaybackSyncManager.requestRemotePage("https://youtu.be/queued")
+            assertEquals(RemoteDeliveryStatus.WAITING_FOR_DISPLAY, PlaybackSyncManager.remoteDelivery.value?.status)
+
+            PlaybackSyncManager.resetOnDisconnect()
+            assertEquals(RemoteDeliveryStatus.CONNECTION_LOST, PlaybackSyncManager.remoteDelivery.value?.status)
+        } finally {
+            PlaybackSyncManager.resetOnDisconnect()
+            Dispatchers.resetMain()
+        }
+    }
 }

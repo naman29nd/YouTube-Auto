@@ -183,7 +183,12 @@ function readNowPlayingMetadata(videoId, player, duration) {
                     var tag = tags[i];
                     if (!/(?:property|name|rel)\s*=\s*["'](?:og:image|twitter:image|image_src)["']/i.test(tag)) continue;
                     var attr = tag.match(/(?:content|href)\s*=\s*["']([^"']+)["']/i);
-                    result.url = imageUrl(attr ? attr[1] : '');
+                    var rawUrl = attr ? attr[1]
+                        .replace(/&amp;/gi, '&')
+                        .replace(/&#38;/g, '&')
+                        .replace(/&quot;/gi, '"')
+                        .replace(/&#39;/g, "'") : '';
+                    result.url = imageUrl(rawUrl);
                     if (result.url) break;
                 }
             })

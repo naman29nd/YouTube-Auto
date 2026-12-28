@@ -89,6 +89,7 @@ object PlaybackSyncManager {
 
     internal const val ENTER_CAR_FULLSCREEN = "CAR_FULLSCREEN:ENTER"
     internal const val EXIT_CAR_FULLSCREEN = "CAR_FULLSCREEN:EXIT"
+    internal const val SYNC_LOGIN_RELOAD = "AUTH:RELOAD_SHARED_SESSION"
 
     // Callback to trigger JavaScript evaluation inside WebView
     var onCommandTriggered: ((String) -> Unit)? = null
@@ -172,8 +173,14 @@ object PlaybackSyncManager {
     fun resetOnDisconnect() {
         _connectionState.value = RemoteConnectionState.DISCONNECTED
         openRemotePage = null
-        _remoteDelivery.value?.let {
-            completeRemotePage(it.request, RemoteDeliveryStatus.CONNECTION_LOST)
+        deliveryTimeout?.cancel()
+        deliveryTimeout = null
+        _remoteDelivery.value?.let { delivery ->
+            if (delivery.status == RemoteDeliveryStatus.LOADING ||
+                delivery.status == RemoteDeliveryStatus.WAITING_FOR_DISPLAY
+            ) {
+                _remoteDelivery.value = RemoteDelivery(delivery.request, RemoteDeliveryStatus.CONNECTION_LOST)
+            }
         }
         _playbackState.value = PlaybackState()
         updateCarFullscreen(false)

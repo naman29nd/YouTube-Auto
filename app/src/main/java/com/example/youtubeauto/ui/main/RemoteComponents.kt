@@ -813,13 +813,18 @@ fun PlaybackProgressBar(
     onSeekTo: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val currentDuration by rememberUpdatedState(durationSeconds)
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var widthPx by remember { mutableIntStateOf(1) }
 
+    LaunchedEffect(isSeekable) {
+        if (!isSeekable) isDragging = false
+    }
+
     // Smooth visual 250ms sub-second interpolation while actively playing between 1s JS polls
     var interpolatedTime by remember(currentTimeSeconds) { mutableFloatStateOf(currentTimeSeconds) }
-    LaunchedEffect(currentTimeSeconds, isPlaying, isDragging) {
+    LaunchedEffect(currentTimeSeconds, durationSeconds, isPlaying, isDragging) {
         interpolatedTime = currentTimeSeconds
         if (isPlaying && isSeekable && !isDragging) {
             while (true) {
@@ -859,20 +864,20 @@ fun PlaybackProgressBar(
                 .then(
                     if (isSeekable) {
                         Modifier
-                            .pointerInput(durationSeconds) {
+                            .pointerInput(isSeekable) {
                                 detectTapGestures { offset ->
                                     val frac = (offset.x / widthPx.toFloat()).coerceIn(0f, 1f)
-                                    onSeekTo(frac * durationSeconds)
+                                    onSeekTo(frac * currentDuration)
                                 }
                             }
-                            .pointerInput(durationSeconds) {
+                            .pointerInput(isSeekable) {
                                 detectHorizontalDragGestures(
                                     onDragStart = { offset ->
                                         isDragging = true
                                         dragFraction = (offset.x / widthPx.toFloat()).coerceIn(0f, 1f)
                                     },
                                     onDragEnd = {
-                                        val targetSeconds = dragFraction * durationSeconds
+                                        val targetSeconds = dragFraction * currentDuration
                                         isDragging = false
                                         onSeekTo(targetSeconds)
                                     },

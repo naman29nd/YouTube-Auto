@@ -28,27 +28,53 @@ class ShizukuShellService : IUserService.Stub {
             return "ERR:Invalid install arguments"
         }
 
+        var process: Process? = null
+        var fdClosed = false
         return try {
-            val process = ProcessBuilder(
+            val started = ProcessBuilder(
                 "pm", "install", "-r", "-i", installer, "-S", sizeBytes.toString()
             ).redirectErrorStream(true).start()
+            process = started
 
-            ParcelFileDescriptor.AutoCloseInputStream(fd).use { input ->
-                BufferedOutputStream(process.outputStream, 64 * 1024).use { output ->
-                    BufferedInputStream(input, 64 * 1024).copyTo(output, 64 * 1024)
-                    output.flush()
+            val outputBuffer = StringBuilder()
+            val readerThread = Thread {
+                runCatching {
+                    started.inputStream.bufferedReader().use { reader ->
+                        outputBuffer.append(reader.readText())
+                    }
                 }
+            }.apply { start() }
+
+            val writeError = try {
+                fdClosed = true
+                ParcelFileDescriptor.AutoCloseInputStream(fd).use { input ->
+                    BufferedOutputStream(started.outputStream, 64 * 1024).use { output ->
+                        BufferedInputStream(input, 64 * 1024).copyTo(output, 64 * 1024)
+                        output.flush()
+                    }
+                }
+                null
+            } catch (e: Exception) {
+                runCatching { started.outputStream.close() }
+                e
             }
 
-            val output = process.inputStream.bufferedReader().use { it.readText().trim() }
-            val exitCode = process.waitFor()
-            if (exitCode == 0 || output.contains("Success", ignoreCase = true)) {
+            readerThread.join(10_000L)
+            val exitCode = started.waitFor()
+            val output = outputBuffer.toString().trim()
+            if (exitCode == 0) {
                 "OK"
             } else {
-                "ERR:pm exited ($exitCode): ${output.ifBlank { "unknown failure" }}"
+                val reason = output.ifBlank { writeError?.message ?: "unknown failure" }
+                "ERR:pm exited ($exitCode): $reason"
             }
         } catch (e: Exception) {
+            process?.destroy()
             "ERR:${e.message ?: "Shizuku install error"}"
+        } finally {
+            if (!fdClosed) {
+                runCatching { fd.close() }
+            }
         }
     }
 

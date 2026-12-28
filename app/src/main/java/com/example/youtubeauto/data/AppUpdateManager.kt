@@ -209,6 +209,8 @@ object AppUpdateManager {
             val safeName = apkFileName.replace(Regex("[^a-zA-Z0-9._ -]"), "_")
             val targetFile = File(updatesDir, safeName)
 
+            var totalBytes = -1L
+            var downloadedBytes = 0L
             val connection = openFollowingRedirects(downloadUrl, getInstalledVersionName(context))
             try {
                 val code = connection.responseCode
@@ -216,8 +218,7 @@ object AppUpdateManager {
                     return@withContext DownloadUpdateResult.Error("Download failed with HTTP $code.")
                 }
 
-                val totalBytes = connection.contentLengthLong
-                var downloadedBytes = 0L
+                totalBytes = connection.contentLengthLong
                 var lastProgress = -1
 
                 connection.inputStream.use { input ->
@@ -243,7 +244,12 @@ object AppUpdateManager {
             }
 
             if (!targetFile.exists() || targetFile.length() == 0L) {
+                targetFile.delete()
                 return@withContext DownloadUpdateResult.Error("Downloaded APK file was empty.")
+            }
+            if (totalBytes > 0L && downloadedBytes != totalBytes) {
+                targetFile.delete()
+                return@withContext DownloadUpdateResult.Error("Download incomplete ($downloadedBytes of $totalBytes bytes). Please retry.")
             }
 
             // Mirror to Downloads on Android 10+ so user can also pick it in King Installer if needed
@@ -287,8 +293,9 @@ object AppUpdateManager {
 
     private fun copyApkToDownloads(context: Context, apkFile: File, fileName: String): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        val resolver = context.contentResolver
+        var insertedUri: Uri? = null
         return try {
-            val resolver = context.contentResolver
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, fileName)
                 put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive")
@@ -296,7 +303,10 @@ object AppUpdateManager {
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
             val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
-            resolver.openOutputStream(uri)?.use { out ->
+            insertedUri = uri
+            val outputStream = resolver.openOutputStream(uri)
+                ?: throw IllegalStateException("Could not open Downloads output stream")
+            outputStream.use { out ->
                 apkFile.inputStream().use { input -> input.copyTo(out) }
             }
             values.clear()
@@ -304,6 +314,7 @@ object AppUpdateManager {
             resolver.update(uri, values, null, null)
             true
         } catch (_: Exception) {
+            insertedUri?.let { uri -> runCatching { resolver.delete(uri, null, null) } }
             false
         }
     }

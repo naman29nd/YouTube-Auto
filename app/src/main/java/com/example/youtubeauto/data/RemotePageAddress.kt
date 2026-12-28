@@ -33,8 +33,14 @@ private fun URI.youtubeVideoId(): String? {
     return when (host.lowercase()) {
         "youtu.be" -> path.removePrefix("/").substringBefore('/').ifBlank { null }
         "youtube.com", "www.youtube.com", "m.youtube.com" -> when {
-            path == "/watch" -> rawQuery?.split('&')?.firstOrNull { it.startsWith("v=") }?.substringAfter('=')
+            path == "/watch" -> rawQuery
+                ?.split('&')
+                ?.firstOrNull { it.startsWith("v=") }
+                ?.substringAfter('=')
+                ?.ifBlank { null }
             path.startsWith("/shorts/") -> path.removePrefix("/shorts/").substringBefore('/').ifBlank { null }
+            path.startsWith("/live/") -> path.removePrefix("/live/").substringBefore('/').ifBlank { null }
+            path.startsWith("/embed/") -> path.removePrefix("/embed/").substringBefore('/').ifBlank { null }
             else -> null
         }
         else -> null

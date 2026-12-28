@@ -151,34 +151,52 @@ object ShizukuInstaller {
         pfd: ParcelFileDescriptor,
         sizeBytes: Long
     ): ShizukuInstallResult = suspendCancellableCoroutine { cont ->
-        var finished = false
+        val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+        val unbindOnce = java.util.concurrent.atomic.AtomicBoolean(false)
         var connectionRef: ServiceConnection? = null
 
-        fun finish(result: ShizukuInstallResult, conn: ServiceConnection?) {
-            if (finished) return
-            finished = true
-            if (conn != null) {
+        fun safeUnbind(conn: ServiceConnection?) {
+            if (conn != null && unbindOnce.compareAndSet(false, true)) {
                 runCatching { Shizuku.unbindUserService(args, conn, true) }
             }
+        }
+
+        fun finish(result: ShizukuInstallResult, conn: ServiceConnection?) {
+            if (!finished.compareAndSet(false, true)) return
+            safeUnbind(conn)
             if (cont.isActive) cont.resume(result)
         }
 
         val connection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                if (finished.get()) {
+                    safeUnbind(this)
+                    return
+                }
                 if (binder == null || !binder.isBinderAlive) {
                     finish(ShizukuInstallResult.Error("Shizuku service binder unavailable."), this)
                     return
                 }
+                val dupFd = try {
+                    ParcelFileDescriptor.dup(pfd.fileDescriptor)
+                } catch (e: Exception) {
+                    finish(ShizukuInstallResult.Error(e.message ?: "Unable to duplicate APK descriptor."), this)
+                    return
+                }
                 Thread {
                     val installResult = try {
-                        val service = IUserService.Stub.asInterface(binder)
-                        val response = service.installApkFromFd(pfd, sizeBytes, PLAY_STORE_PACKAGE)
-                        if (response == "OK") {
-                            ShizukuInstallResult.Success
-                        } else {
-                            ShizukuInstallResult.Error(
-                                response.removePrefix("ERR:").ifBlank { "Installation failed." }
-                            )
+                        try {
+                            val service = IUserService.Stub.asInterface(binder)
+                            val response = service.installApkFromFd(dupFd, sizeBytes, PLAY_STORE_PACKAGE)
+                            if (response == "OK") {
+                                ShizukuInstallResult.Success
+                            } else {
+                                ShizukuInstallResult.Error(
+                                    response.removePrefix("ERR:").ifBlank { "Installation failed." }
+                                )
+                            }
+                        } finally {
+                            runCatching { dupFd.close() }
                         }
                     } catch (e: Exception) {
                         ShizukuInstallResult.Error(e.message ?: "Shizuku service call failed.")
@@ -194,7 +212,8 @@ object ShizukuInstaller {
         connectionRef = connection
 
         cont.invokeOnCancellation {
-            runCatching { Shizuku.unbindUserService(args, connection, true) }
+            finished.set(true)
+            safeUnbind(connection)
         }
 
         try {

@@ -109,12 +109,12 @@ class CustomCarAppScreen(carContext: CarContext) : Screen(carContext) {
 
     private val preferenceChangeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "stream_url") {
-            if (presentation?.isOpeningRemotePage(sharedPrefManager.streamUrl) == true) {
+            val newUrl = sharedPrefManager.streamUrl
+            if (presentation?.consumeInternalRemoteUrl(newUrl) == true) {
                 return@OnSharedPreferenceChangeListener
             }
             mainHandler.post {
                 val activePresentation = presentation ?: return@post
-                val newUrl = sharedPrefManager.streamUrl
                 if (activePresentation.isSimulatedFullscreen || activePresentation.customView != null) {
                     activePresentation.exitFullscreen()
                 }
@@ -138,7 +138,7 @@ class CustomCarAppScreen(carContext: CarContext) : Screen(carContext) {
             override fun onDestroy(owner: LifecycleOwner) {
                 val prefs = carContext.getSharedPreferences("youtube_auto_prefs", Context.MODE_PRIVATE)
                 prefs.unregisterOnSharedPreferenceChangeListener(preferenceChangeListener)
-                cleanupPresentation()
+                cleanupPresentation(releaseMediaSession = true)
             }
         })
 
@@ -359,6 +359,7 @@ class CustomCarAppScreen(carContext: CarContext) : Screen(carContext) {
 
     private fun dispatchTouchToWebView(x: Float, y: Float) {
         val activePresentation = presentation ?: return
+        if (activePresentation.isDrivingRestricted() || !activePresentation.isRootLayoutReady()) return
         val downTime = SystemClock.uptimeMillis()
 
         val downEvent = MotionEvent.obtain(
@@ -369,11 +370,13 @@ class CustomCarAppScreen(carContext: CarContext) : Screen(carContext) {
 
         // 60ms delay ensures WebView's Chromium engine registers a genuine tap gesture
         mainHandler.postDelayed({
+            val current = presentation
+            if (current !== activePresentation || !current.isRootLayoutReady()) return@postDelayed
             val upTime = SystemClock.uptimeMillis()
             val upEvent = MotionEvent.obtain(
                 downTime, upTime, MotionEvent.ACTION_UP, x, y, 0
             )
-            activePresentation.rootLayout.dispatchTouchEvent(upEvent)
+            current.rootLayout.dispatchTouchEvent(upEvent)
             upEvent.recycle()
         }, 60)
     }
@@ -454,9 +457,13 @@ class CustomCarAppScreen(carContext: CarContext) : Screen(carContext) {
                             presentation?.show()
                             presentation?.resumePoller()
                             presentation?.let { PlaybackSyncManager.connectRemoteDisplay(it::openRemotePage) }
-                            if (wasPlayingBeforeSurfaceDestroyed) {
+                            val shouldResume = wasPlayingBeforeSurfaceDestroyed
+                            wasPlayingBeforeSurfaceDestroyed = false
+                            if (shouldResume && presentation?.isDrivingRestricted() != true) {
                                 mainHandler.postDelayed({
-                                    presentation?.play()
+                                    if (presentation?.isDrivingRestricted() != true) {
+                                        presentation?.play()
+                                    }
                                 }, 350)
                             }
                             presentation?.updateDrivingRestrictionState(isCarMoving)
@@ -474,6 +481,9 @@ class CustomCarAppScreen(carContext: CarContext) : Screen(carContext) {
 
                     // 2. Fresh initialization or fallback
                     cleanupPresentation()
+                    if (mediaSession == null) {
+                        setupMediaSession()
+                    }
                     PlaybackSyncManager.updateConnectionState(RemoteConnectionState.CONNECTING)
 
                     val displayManager = carContext.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
@@ -557,18 +567,26 @@ class CustomCarAppScreen(carContext: CarContext) : Screen(carContext) {
         }
 
         override fun onClick(x: Float, y: Float) {
+            if (presentation?.isDrivingRestricted() == true) {
+                pendingTapRunnable?.let { mainHandler.removeCallbacks(it) }
+                pendingTapRunnable = null
+                lastTapTime = 0L
+                return
+            }
             val now = SystemClock.uptimeMillis()
             val timeDelta = now - lastTapTime
             val distance = Math.hypot((x - lastTapX).toDouble(), (y - lastTapY).toDouble())
+            val maxDoubleTapDistancePx = (64.0 * surfaceDpi.coerceAtLeast(120) / 160.0)
 
             // Double-tap seek gestures when video is active
-            if (lastActiveVideoId.isNotEmpty() && timeDelta in 50..350 && distance < 120) {
+            if (lastActiveVideoId.isNotEmpty() && timeDelta in 50..350 && distance < maxDoubleTapDistancePx) {
                 pendingTapRunnable?.let { mainHandler.removeCallbacks(it) }
                 pendingTapRunnable = null
                 lastTapTime = 0L
 
                 mainHandler.post {
                     val activePresentation = presentation ?: return@post
+                    if (activePresentation.isDrivingRestricted()) return@post
                     val screenWidth = activePresentation.rootLayout.width.takeIf { it > 0 } ?: surfaceWidth
 
                     if (x < screenWidth * 0.35f) {
@@ -611,7 +629,10 @@ class CustomCarAppScreen(carContext: CarContext) : Screen(carContext) {
             mainHandler.post {
                 val activePresentation = presentation
                 if (activePresentation != null) {
-                    if (activePresentation.isSimulatedFullscreen || activePresentation.customView != null) {
+                    if (activePresentation.isDrivingRestricted() ||
+                        activePresentation.isSimulatedFullscreen ||
+                        activePresentation.customView != null
+                    ) {
                         return@post
                     }
                     val targetView = activePresentation.customView ?: activePresentation.webView
@@ -627,7 +648,10 @@ class CustomCarAppScreen(carContext: CarContext) : Screen(carContext) {
 
             mainHandler.post {
                 val activePresentation = presentation ?: return@post
-                if (activePresentation.isSimulatedFullscreen || activePresentation.customView != null) {
+                if (activePresentation.isDrivingRestricted() ||
+                    activePresentation.isSimulatedFullscreen ||
+                    activePresentation.customView != null
+                ) {
                     return@post
                 }
                 val targetView = activePresentation.customView ?: activePresentation.webView
@@ -637,14 +661,17 @@ class CustomCarAppScreen(carContext: CarContext) : Screen(carContext) {
         }
     }
 
-    private fun cleanupPresentation() {
+    private fun cleanupPresentation(releaseMediaSession: Boolean = false) {
         try {
+            mainHandler.removeCallbacksAndMessages(null)
             unregisterSpeedListener()
             com.example.youtubeauto.data.PlaybackSyncManager.onCommandTriggered = null
             com.example.youtubeauto.data.PlaybackSyncManager.resetOnDisconnect()
-            mediaSession?.isActive = false
-            mediaSession?.release()
-            mediaSession = null
+            if (releaseMediaSession) {
+                mediaSession?.isActive = false
+                mediaSession?.release()
+                mediaSession = null
+            }
             presentation?.destroyPresentation()
             presentation?.dismiss()
             presentation = null
@@ -666,6 +693,8 @@ class CarPresentation(
 ) : Presentation(context, display) {
 
     private var remotePage: RemotePageRequest? = null
+    @Volatile
+    private var pendingInternalPrefUrl: String? = null
     private var remotePageStarted = false
     private var autoFullscreenPending = false
     private var autoFullscreenAttempts = 0
@@ -685,6 +714,18 @@ class CarPresentation(
 
     fun isOpeningRemotePage(url: String): Boolean = remotePage?.url == url
 
+    fun consumeInternalRemoteUrl(url: String): Boolean {
+        if (remotePage?.url == url) {
+            if (pendingInternalPrefUrl == url) pendingInternalPrefUrl = null
+            return true
+        }
+        if (pendingInternalPrefUrl == url) {
+            pendingInternalPrefUrl = null
+            return true
+        }
+        return false
+    }
+
     fun openRemotePage(request: RemotePageRequest) {
         mainHandler.removeCallbacks(autoFullscreenRunnable)
         remotePage = request
@@ -692,7 +733,11 @@ class CarPresentation(
         autoFullscreenPending = request.enterFullscreenOnOpen
         try {
             webView.stopLoading()
-            SharedPrefManager(context).streamUrl = request.url
+            val prefs = SharedPrefManager(context)
+            if (prefs.streamUrl != request.url) {
+                pendingInternalPrefUrl = request.url
+                prefs.streamUrl = request.url
+            }
             if (isSimulatedFullscreen || customView != null) exitFullscreen()
             webView.loadUrl(request.url)
         } catch (_: RuntimeException) {
@@ -731,11 +776,17 @@ class CarPresentation(
     private var restrictionOverlay: android.widget.LinearLayout? = null
     private var isCarMovingState = false
 
+    fun isRootLayoutReady(): Boolean = ::rootLayout.isInitialized && ::webView.isInitialized
+
+    fun isDrivingRestricted(): Boolean = isCarMovingState && !SharedPrefManager(context).allowPlaybackWhileDriving
+
     private fun createRestrictionOverlay(context: Context): android.widget.LinearLayout {
         val layout = android.widget.LinearLayout(context).apply {
             orientation = android.widget.LinearLayout.VERTICAL
             gravity = android.view.Gravity.CENTER
             setBackgroundColor(android.graphics.Color.BLACK)
+            isClickable = true
+            isFocusable = true
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -792,14 +843,13 @@ class CarPresentation(
             isCarMovingState = moving
         }
 
-        val sharedPrefs = SharedPrefManager(context)
-        val bypassAllowed = sharedPrefs.allowPlaybackWhileDriving
-
         mainHandler.post {
-            if (isCarMovingState && !bypassAllowed) {
+            if (isDrivingRestricted()) {
                 restrictionOverlay?.visibility = View.VISIBLE
                 restrictionOverlay?.bringToFront()
-                webView.evaluateJavascript("var v = document.querySelector('video'); if (v) { v.pause(); }", null)
+                if (::webView.isInitialized) {
+                    webView.evaluateJavascript("document.querySelectorAll('video').forEach(function(v){v.pause();});", null)
+                }
             } else {
                 restrictionOverlay?.visibility = View.GONE
             }
@@ -1226,7 +1276,7 @@ class CarPresentation(
                 mediaPlaybackRequiresUserGesture = false
                 useWideViewPort = true
                 loadWithOverviewMode = true
-                userAgentString = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, http://g.co/chrome) Chrome/120.0.0.0 Mobile Safari/537.36"
+                userAgentString = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
             }
 
             addJavascriptInterface(AndroidFullscreenInterface { entered ->
@@ -1246,24 +1296,23 @@ class CarPresentation(
                         enterFullscreenFromRemote()
                     } else if (js == PlaybackSyncManager.EXIT_CAR_FULLSCREEN) {
                         if (isSimulatedFullscreen || customView != null) exitFullscreen()
-                    } else if (js.startsWith("COOKIES:")) {
-                        val cookieString = js.substringAfter("COOKIES:")
-                        val cookieManager = android.webkit.CookieManager.getInstance()
-                        cookieManager.setAcceptCookie(true)
-                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP) {
-                            cookieManager.setAcceptThirdPartyCookies(webView, true)
+                    } else if (js == PlaybackSyncManager.SYNC_LOGIN_RELOAD) {
+                        android.webkit.CookieManager.getInstance().flush()
+                        SharedPrefManager(context).apply {
+                            isUserLoggedIn = true
+                            skipLoginSplash = true
                         }
-                        val cookiesList = cookieString.split(";")
-                        for (c in cookiesList) {
-                            cookieManager.setCookie("https://youtube.com", c.trim())
-                            cookieManager.setCookie("https://.youtube.com", c.trim())
-                            cookieManager.setCookie("https://accounts.google.com", c.trim())
-                        }
-                        cookieManager.flush()
-                        SharedPrefManager(context).isUserLoggedIn = true
+                        if (isSimulatedFullscreen || customView != null) exitFullscreen()
                         webView.loadUrl("https://m.youtube.com")
                     } else {
-                        webView.evaluateJavascript(js, null)
+                        val isAllowedWhileRestricted = js.startsWith("window.history.back") ||
+                            js.startsWith("window.location.reload") ||
+                            (js.contains(".pause()") && !js.contains(".play()"))
+                        if (isDrivingRestricted() && !isAllowedWhileRestricted) {
+                            updateDrivingRestrictionState()
+                        } else {
+                            webView.evaluateJavascript(js, null)
+                        }
                     }
                 }
             }
@@ -1273,6 +1322,7 @@ class CarPresentation(
                     super.onPageStarted(view, url, favicon)
                     if (isSimulatedFullscreen) {
                         isSimulatedFullscreen = false
+                        view?.evaluateJavascript("window.ytAutoCarVideo && window.ytAutoCarVideo.exit();", null)
                         onFullscreenChanged(customView != null)
                     }
                     if (url != null && isRemoteTarget(url)) remotePageStarted = true
@@ -1321,11 +1371,12 @@ class CarPresentation(
                 }
 
                 override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
-                    val url = request?.url?.toString() ?: ""
-                    if (url.contains("youtube.com") || url.contains("youtu.be")) {
-                        SharedPrefManager(context).skipLoginSplash = true
-                        view?.loadUrl(url)
-                        return true
+                    if (request?.isForMainFrame == true) {
+                        val host = request.url?.host?.lowercase().orEmpty()
+                        val isYouTube = host == "youtube.com" || host.endsWith(".youtube.com") || host == "youtu.be"
+                        if (isYouTube) {
+                            SharedPrefManager(context).skipLoginSplash = true
+                        }
                     }
                     return false
                 }
@@ -1443,6 +1494,7 @@ class CarPresentation(
 
     fun showSeekFeedback(text: String, isLeft: Boolean, isCenter: Boolean = false) {
         mainHandler.post {
+            if (isDrivingRestricted()) return@post
             mainHandler.removeCallbacks(hideHudRunnable)
             val hud = seekHudView ?: return@post
             hud.animate()?.cancel()
@@ -1462,18 +1514,32 @@ class CarPresentation(
         }
     }
 
+    private val activeVideoJs =
+        "var vs=document.querySelectorAll('video'),v=null;for(var i=0;i<vs.length;i++){var c=vs[i];if(c.src&&(c.currentTime>0||!c.paused||c.className.indexOf('html5-main-video')!==-1)){v=c;break;}}if(!v&&vs.length){v=vs[0];}"
+
     fun play() {
-        webView.evaluateJavascript("var v = document.querySelector('video'); if (v) { v.play(); }", null)
+        if (!::webView.isInitialized) return
+        if (isDrivingRestricted()) {
+            updateDrivingRestrictionState()
+            return
+        }
+        webView.evaluateJavascript("${activeVideoJs}if (v) { v.play(); }", null)
     }
 
     fun pause() {
-        webView.evaluateJavascript("var v = document.querySelector('video'); if (v) { v.pause(); }", null)
+        if (!::webView.isInitialized) return
+        webView.evaluateJavascript("document.querySelectorAll('video').forEach(function(v){v.pause();});", null)
     }
 
     fun togglePlayPause() {
+        if (!::webView.isInitialized) return
+        if (isDrivingRestricted()) {
+            updateDrivingRestrictionState()
+            return
+        }
         val js = """
             (function() {
-                var v = document.querySelector('video');
+                $activeVideoJs
                 if (v) {
                     if (v.paused) {
                         v.play();
@@ -1497,13 +1563,18 @@ class CarPresentation(
     }
 
     fun seekRelative(seconds: Double) {
+        if (!::webView.isInitialized || !seconds.isFinite()) return
+        if (isDrivingRestricted()) {
+            updateDrivingRestrictionState()
+            return
+        }
         val js = """
             (function() {
-                var v = document.querySelector('video');
+                $activeVideoJs
                 if (v) {
                     var newTime = v.currentTime + ($seconds);
                     if (newTime < 0) newTime = 0;
-                    if (v.duration && newTime > v.duration) newTime = v.duration;
+                    if (isFinite(v.duration) && v.duration > 0 && newTime > v.duration) newTime = v.duration;
                     v.currentTime = newTime;
                 }
             })();
@@ -1514,14 +1585,40 @@ class CarPresentation(
     }
 
     fun seekTo(seconds: Double) {
-        webView.evaluateJavascript("var v = document.querySelector('video'); if (v) { v.currentTime = $seconds; }", null)
+        if (!::webView.isInitialized || !seconds.isFinite()) return
+        if (isDrivingRestricted()) {
+            updateDrivingRestrictionState()
+            return
+        }
+        val clamped = seconds.coerceAtLeast(0.0)
+        val js = """
+            (function() {
+                $activeVideoJs
+                if (v) {
+                    var t = $clamped;
+                    if (isFinite(v.duration) && v.duration > 0 && t > v.duration) t = v.duration;
+                    v.currentTime = t;
+                }
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(js, null)
     }
 
     fun skipNext() {
+        if (!::webView.isInitialized) return
+        if (isDrivingRestricted()) {
+            updateDrivingRestrictionState()
+            return
+        }
         webView.evaluateJavascript(com.example.youtubeauto.data.PlaybackSyncManager.SKIP_NEXT_JS, null)
     }
 
     fun skipPrevious() {
+        if (!::webView.isInitialized) return
+        if (isDrivingRestricted()) {
+            updateDrivingRestrictionState()
+            return
+        }
         webView.evaluateJavascript(com.example.youtubeauto.data.PlaybackSyncManager.SKIP_PREVIOUS_JS, null)
     }
 
@@ -1529,6 +1626,30 @@ class CarPresentation(
     private var lastReportedIsPlaying = false
     private var lastReportedTime = 0.0
     private var lastReportedTitle = ""
+    private var lastAppliedQualityVideoId = ""
+
+    private fun applyPreferredQualityIfNeeded(videoId: String, availableLevels: List<String>) {
+        val preferred = PlaybackSyncManager.selectedQualityPreference.value
+        if (preferred.isBlank() || preferred == "auto" || videoId.isEmpty() || videoId == lastAppliedQualityVideoId) {
+            return
+        }
+        if (availableLevels.isEmpty() || preferred !in availableLevels) {
+            return
+        }
+        lastAppliedQualityVideoId = videoId
+        val quotedQuality = JSONObject.quote(preferred)
+        val js = """
+            (function() {
+                var q = $quotedQuality;
+                var player = document.querySelector('.html5-video-player');
+                if (player) {
+                    if (typeof player.setPlaybackQualityRange === 'function') player.setPlaybackQualityRange(q);
+                    if (typeof player.setPlaybackQuality === 'function') player.setPlaybackQuality(q);
+                }
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(js, null)
+    }
 
     private fun handlePlaybackStateJson(jsonStr: String) {
         try {
@@ -1538,6 +1659,9 @@ class CarPresentation(
             if (hasVideo) {
                 val videoId = json.optString("videoId", "")
                 val isPlaying = json.optBoolean("isPlaying", false)
+                if (isPlaying && isDrivingRestricted()) {
+                    updateDrivingRestrictionState()
+                }
                 val currentTime = json.optDouble("currentTime", 0.0)
                 val title = json.optString("title", "")
                 val duration = json.optDouble("duration", 0.0)
@@ -1573,11 +1697,15 @@ class CarPresentation(
                 val qLevels = mutableListOf<String>()
                 if (qLevelsJson != null) {
                     for (i in 0 until qLevelsJson.length()) {
-                        qLevels.add(qLevelsJson.getString(i))
+                        val level = qLevelsJson.optString(i, "")
+                        if (level.isNotEmpty()) {
+                            qLevels.add(level)
+                        }
                     }
                 }
+                applyPreferredQualityIfNeeded(videoId, qLevels)
 
-                // Publish late metadata even while paused; keep the existing progress throttle.
+                // Publish late metadata and playback flag changes even while paused; throttle steady progress.
                 val timeDiff = Math.abs(currentTime - lastReportedTime)
                 val stateChanged = videoId != lastReportedVideoId ||
                                    isPlaying != lastReportedIsPlaying ||
@@ -1589,6 +1717,11 @@ class CarPresentation(
                                    currentQuality != previous.currentQuality ||
                                    videoResolution != previous.videoResolution ||
                                    chapters != previous.chapters ||
+                                   isBuffering != previous.isBuffering ||
+                                   isLive != previous.isLive ||
+                                   playbackSpeed != previous.playbackSpeed ||
+                                   Math.abs(duration - previous.duration) >= 0.5 ||
+                                   qLevels != previous.qualityLevels ||
                                    timeDiff >= 1.0
 
                 if (stateChanged) {
@@ -1624,6 +1757,7 @@ class CarPresentation(
                     lastReportedIsPlaying = false
                     lastReportedTime = 0.0
                     lastReportedTitle = ""
+                    lastAppliedQualityVideoId = ""
 
                     onPlaybackUpdate?.invoke("", "", 0.0, 0.0, false, "", "")
 

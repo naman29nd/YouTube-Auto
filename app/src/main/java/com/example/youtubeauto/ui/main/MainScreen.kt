@@ -96,6 +96,7 @@ fun MainScreen(
 
     val triggerLogin = MainActivity.triggerLoginFlow.value
     var showAuthSheet by remember { mutableStateOf(false) }
+    var isUserLoggedIn by remember { mutableStateOf(sharedPrefManager.isUserLoggedIn) }
     var hasAcceptedTerms by remember { mutableStateOf(sharedPrefManager.hasAcceptedTerms) }
     var showFullTermsDialog by remember { mutableStateOf(false) }
 
@@ -128,6 +129,102 @@ fun MainScreen(
                 showFullTermsDialog = false
             }
         )
+    }
+
+    if (showAuthSheet) {
+        var authWebView by remember { mutableStateOf<android.webkit.WebView?>(null) }
+        var authHandled by remember { mutableStateOf(false) }
+
+        DisposableEffect(Unit) {
+            onDispose {
+                authWebView?.apply {
+                    stopLoading()
+                    loadUrl("about:blank")
+                    destroy()
+                }
+                authWebView = null
+            }
+        }
+
+        Dialog(onDismissRequest = { showAuthSheet = false }) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.9f)
+                    .border(1.dp, AppColors.BorderSubtle, RoundedCornerShape(AppRadius.card)),
+                shape = RoundedCornerShape(AppRadius.card),
+                color = AppColors.BgBlack
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(AppSpacing.standard),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Google Sign In",
+                            color = AppColors.TextPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        IconButton(onClick = { showAuthSheet = false }) {
+                            Icon(Icons.Default.Close, contentDescription = "Close", tint = AppColors.TextPrimary)
+                        }
+                    }
+
+                    AndroidView(
+                        factory = { ctx ->
+                            android.webkit.WebView(ctx).apply {
+                                authWebView = this
+                                val cookieManager = android.webkit.CookieManager.getInstance()
+                                cookieManager.setAcceptCookie(true)
+                                cookieManager.setAcceptThirdPartyCookies(this, true)
+                                settings.apply {
+                                    javaScriptEnabled = true
+                                    domStorageEnabled = true
+                                    userAgentString = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+                                }
+                                webViewClient = object : android.webkit.WebViewClient() {
+                                    override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                                        super.onPageFinished(view, url)
+                                        if (authHandled || url.isNullOrBlank()) return
+                                        val host = runCatching { android.net.Uri.parse(url).host?.lowercase() }.getOrNull() ?: return
+                                        val isYouTubeHost = host == "m.youtube.com" || host == "www.youtube.com" || host == "youtube.com"
+                                        if (!isYouTubeHost) return
+
+                                        val ytCookies = cookieManager.getCookie("https://m.youtube.com").orEmpty()
+                                        val hasAuthCookie = listOf("SAPISID=", "__Secure-3PAPISID=", "SID=", "__Secure-1PSID=")
+                                            .any { ytCookies.contains(it) }
+                                        if (hasAuthCookie) {
+                                            authHandled = true
+                                            cookieManager.flush()
+                                            sharedPrefManager.isUserLoggedIn = true
+                                            isUserLoggedIn = true
+                                            val carConnected = PlaybackSyncManager.connectionState.value.hasRemoteControls &&
+                                                PlaybackSyncManager.onCommandTriggered != null
+                                            if (carConnected) {
+                                                PlaybackSyncManager.sendCommand(PlaybackSyncManager.SYNC_LOGIN_RELOAD)
+                                            }
+                                            showAuthSheet = false
+                                            val msg = if (carConnected) {
+                                                "Signed in and synced to car!"
+                                            } else {
+                                                "Signed in! Will load automatically when car connects."
+                                            }
+                                            Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                }
+                                loadUrl("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fm.youtube.com%2F")
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+        }
     }
 
     val headerSubtitle = when (currentTab) {
@@ -171,9 +268,8 @@ fun MainScreen(
                             connectionState = connectionState,
                             selectedQualityPreference = selectedQualityPreference,
                             context = context,
-                            sharedPrefManager = sharedPrefManager,
-                            showAuthSheet = showAuthSheet,
-                            onAuthSheetChange = { showAuthSheet = it },
+                            isUserLoggedIn = isUserLoggedIn,
+                            onOpenAuth = { showAuthSheet = true },
                             onOpenSearch = { selectPage(1) },
                             onOpenSetup = { selectPage(2) }
                         )
@@ -203,9 +299,8 @@ fun RemoteControlTab(
     connectionState: RemoteConnectionState,
     selectedQualityPreference: String,
     context: Context,
-    sharedPrefManager: SharedPrefManager,
-    showAuthSheet: Boolean,
-    onAuthSheetChange: (Boolean) -> Unit,
+    isUserLoggedIn: Boolean,
+    onOpenAuth: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSetup: () -> Unit
 ) {
@@ -219,69 +314,6 @@ fun RemoteControlTab(
             .padding(start = 12.dp, end = 12.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Google Authentication WebView Dialog
-        if (showAuthSheet) {
-            Dialog(onDismissRequest = { onAuthSheetChange(false) }) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight(0.9f)
-                        .border(1.dp, AppColors.BorderSubtle, RoundedCornerShape(AppRadius.card)),
-                    shape = RoundedCornerShape(AppRadius.card),
-                    color = AppColors.BgBlack
-                ) {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(AppSpacing.standard),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Google Sign In",
-                                color = AppColors.TextPrimary,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            IconButton(onClick = { onAuthSheetChange(false) }) {
-                                Icon(Icons.Default.Close, contentDescription = "Close", tint = AppColors.TextPrimary)
-                            }
-                        }
-
-                        AndroidView(
-                            factory = { ctx ->
-                                android.webkit.WebView(ctx).apply {
-                                    settings.apply {
-                                        javaScriptEnabled = true
-                                        domStorageEnabled = true
-                                        userAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-                                    }
-                                    webViewClient = object : android.webkit.WebViewClient() {
-                                        override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
-                                            super.onPageFinished(view, url)
-                                            if (url != null && url.contains("m.youtube.com")) {
-                                                val cookieManager = android.webkit.CookieManager.getInstance()
-                                                val cookies = cookieManager.getCookie(url)
-                                                if (!cookies.isNullOrEmpty()) {
-                                                    PlaybackSyncManager.sendCommand("COOKIES:$cookies")
-                                                    sharedPrefManager.isUserLoggedIn = true
-                                                    onAuthSheetChange(false)
-                                                    Toast.makeText(ctx, "Sign in synced to car successfully!", Toast.LENGTH_LONG).show()
-                                                }
-                                            }
-                                        }
-                                    }
-                                    loadUrl("https://accounts.google.com/ServiceLogin?service=youtube&continue=https://m.youtube.com/")
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                }
-            }
-        }
-
         // Main Cohesive Media Controller Card (Thumbnail + Metadata + Seek Bar + Controls + Prev/Next)
         val carFullscreen by PlaybackSyncManager.carFullscreen.collectAsState()
         NowPlayingCard(
@@ -296,7 +328,7 @@ fun RemoteControlTab(
                 PlaybackSyncManager.sendCommand("${ACTIVE_VIDEO_JS}if(v){ v.currentTime = Math.max(0, v.currentTime - 10); }")
             },
             onForward10 = {
-                PlaybackSyncManager.sendCommand("${ACTIVE_VIDEO_JS}if(v){ v.currentTime = Math.min(v.duration || 0, v.currentTime + 10); }")
+                PlaybackSyncManager.sendCommand("${ACTIVE_VIDEO_JS}if(v){ var nt = v.currentTime + 10; if (isFinite(v.duration) && v.duration > 0 && nt > v.duration) { nt = v.duration; } v.currentTime = nt; }")
             },
             onPrevious = {
                 PlaybackSyncManager.sendCommand(PlaybackSyncManager.SKIP_PREVIOUS_JS)
@@ -327,9 +359,10 @@ fun RemoteControlTab(
             enabled = isConnected && playbackState.videoId.isNotEmpty(),
             onSelectQuality = { qualityKey, displayLabel ->
                 PlaybackSyncManager.updateSelectedQualityPreference(qualityKey)
+                val quotedQuality = org.json.JSONObject.quote(qualityKey)
                 val jsCommand = """
                     (function() {
-                        var q = '$qualityKey';
+                        var q = $quotedQuality;
                         var player = document.querySelector('.html5-video-player');
                         if (player) {
                             if (typeof player.setPlaybackQualityRange === 'function') {
@@ -349,7 +382,7 @@ fun RemoteControlTab(
         )
 
         // Optional compact Sign-in banner when user hasn't linked Google account yet
-        if (!sharedPrefManager.isUserLoggedIn) {
+        if (!isUserLoggedIn) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = AppColors.CardPrimary,
@@ -379,7 +412,7 @@ fun RemoteControlTab(
                     }
                     Spacer(modifier = Modifier.width(AppSpacing.md))
                     Button(
-                        onClick = { onAuthSheetChange(true) },
+                        onClick = onOpenAuth,
                         shape = RoundedCornerShape(AppRadius.pill),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = AppColors.RedPrimary,
@@ -550,14 +583,10 @@ fun formatTime(seconds: Float): String {
 }
 
 fun sendUrlToCar(sharedPrefManager: SharedPrefManager, url: String) {
-    if (sharedPrefManager.streamUrl == url) {
-        val quoted = org.json.JSONObject.quote(url)
-        PlaybackSyncManager.sendCommand(
-            "if (document.fullscreenElement) { document.exitFullscreen(); } window.location.href = $quoted;"
-        )
-    } else {
+    if (PlaybackSyncManager.connectionState.value != RemoteConnectionState.CONNECTED) {
         sharedPrefManager.streamUrl = url
     }
+    PlaybackSyncManager.requestRemotePage(url)
 }
 
 fun formatStreamInput(input: String): String {
@@ -565,7 +594,7 @@ fun formatStreamInput(input: String): String {
     if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
         return trimmed
     }
-    if (trimmed.contains(".") && !trimmed.contains(" ")) {
+    if (com.example.youtubeauto.data.YouTubeSearchRepository.isDirectUrlInput(trimmed)) {
         return "https://$trimmed"
     }
     val encodedQuery = java.net.URLEncoder.encode(trimmed, "UTF-8")

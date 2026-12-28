@@ -80,6 +80,9 @@ class YouTubeSearchRepositoryTest {
         assertTrue(YouTubeSearchRepository.isDirectUrlInput("https://youtu.be/abcDEF12345"))
         assertTrue(YouTubeSearchRepository.isDirectUrlInput("m.youtube.com/watch?v=abcDEF12345"))
         assertFalse(YouTubeSearchRepository.isDirectUrlInput("Arijit Singh live"))
+        assertFalse(YouTubeSearchRepository.isDirectUrlInput("Mr.Beast"))
+        assertFalse(YouTubeSearchRepository.isDirectUrlInput("Dr.House"))
+        assertFalse(YouTubeSearchRepository.isDirectUrlInput("GTA5.0"))
 
         assertTrue(YouTubeSearchRepository.isDirectVideoUrl("https://youtu.be/abcDEF12345"))
         assertTrue(YouTubeSearchRepository.isDirectVideoUrl("https://m.youtube.com/watch?v=abcDEF12345"))

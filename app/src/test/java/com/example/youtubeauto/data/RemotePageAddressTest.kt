@@ -27,5 +27,21 @@ class RemotePageAddressTest {
         assertFalse(matchesRemotePage(requested, "https://www.youtube.com/watch?v=another"))
         assertFalse(matchesRemotePage(requested, "https://consent.youtube.com/"))
         assertFalse(matchesRemotePage(requested, "https://example.com/watch?v=abc123"))
+        assertFalse(matchesRemotePage(
+            "https://m.youtube.com/watch?v=&foo=1",
+            "https://www.youtube.com/watch?v=&bar=2"
+        ))
+    }
+
+    @Test
+    fun recognizesLiveAndEmbedVideoUrls() {
+        assertTrue(matchesRemotePage(
+            "https://m.youtube.com/live/xyz98765432",
+            "https://www.youtube.com/watch?v=xyz98765432"
+        ))
+        assertTrue(matchesRemotePage(
+            "https://www.youtube.com/embed/xyz98765432",
+            "https://youtu.be/xyz98765432"
+        ))
     }
 }

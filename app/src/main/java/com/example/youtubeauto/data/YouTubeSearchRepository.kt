@@ -35,9 +35,14 @@ sealed interface YouTubeSearchResult {
 
 object YouTubeSearchRepository {
     private const val MOBILE_USER_AGENT =
-        "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, http://g.co/chrome) Chrome/120.0.0.0 Mobile Safari/537.36"
+        "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
     private const val MIN_INITIAL_VIDEOS = 15
     private const val MAX_TRAVERSAL_NODES = 50_000
+
+    private val COMMON_URL_TLDS = setOf(
+        "com", "net", "org", "io", "be", "co", "app", "tv", "me", "dev", "in", "uk", "us", "de", "fr", "ca", "au", "gov", "edu"
+    )
+    private val DOMAIN_LIKE_REGEX = Regex("""^(?:[a-zA-Z0-9-]+\.)+([a-zA-Z]{2,})(?:[/?#:].*)?$""")
 
     private val SKIP_TRAVERSAL_KEYS = setOf(
         "loggingDirectives",
@@ -59,9 +64,15 @@ object YouTubeSearchRepository {
 
     fun isDirectUrlInput(input: String): Boolean {
         val trimmed = input.trim()
-        return trimmed.startsWith("http://", ignoreCase = true) ||
-            trimmed.startsWith("https://", ignoreCase = true) ||
-            (trimmed.contains(".") && !trimmed.contains(" "))
+        if (trimmed.isEmpty() || trimmed.contains(" ")) return false
+        if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            return true
+        }
+        val match = DOMAIN_LIKE_REGEX.matchEntire(trimmed) ?: return false
+        val tld = match.groupValues[1].lowercase()
+        return tld in COMMON_URL_TLDS
     }
 
     fun isDirectVideoUrl(url: String): Boolean {
